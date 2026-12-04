@@ -37,6 +37,7 @@ tables are tabular and right-aligned.
 | Overview   |                                                   |
 | Works      |                  page content                     |
 | Imports  * |                                                   |
+| Downloads *|                                                   |
 | MEGA       |                                                   |
 | Settings   |                                                   |
 |            |                                                   |
@@ -47,13 +48,15 @@ tables are tabular and right-aligned.
 +------------+---------------------------------------------------+
 ```
 
-- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, five
+- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, six
   destinations (icon and label), and a footer with the theme switch
   (light / dark / system, a three-way segmented control), Sign out when a
   password is configured, and the version.
 - `*` A running import shows a small spinner and its percent beside Imports,
   from `GET /api/jobs?active=true` polled every 2 seconds while one is active
-  and every 15 seconds otherwise.
+  and every 15 seconds otherwise. Beside Downloads, the count of queued and
+  running items (a spinner while any runs, a pause icon while paused), from
+  `GET /api/downloads/queue` on the same schedule.
 - Header: the page title (h1, serif) and the page's own actions at the end. No
   description line.
 - Below 1024px: a top bar with a menu button that opens the sidebar as a sheet.
@@ -69,6 +72,8 @@ Routes (history API, no hash; a small router of our own, no dependency):
 | `/works` | Works (query string holds the list state) |
 | `/imports` | Imports |
 | `/imports/:id` | Import detail |
+| `/downloads` | Downloads |
+| `/downloads/:id` | Download detail |
 | `/mega` | MEGA |
 | `/settings` | Settings |
 | `/sign-in` | Sign-in (only when `authRequired` and not authenticated) |
@@ -89,6 +94,9 @@ to `/sign-in` and back to the page afterwards.
 - MEGA card: a status badge (Signed in as …, Signed out, MEGAcmd missing) and a
   link to `/mega`. Loads `GET /api/mega/status` on its own, so a slow MEGAcmd
   never holds the page.
+- Downloads card: the queue state (Running, Paused with its reason, Idle),
+  the running and queued item counts, downloaded files out of all files, and
+  a link to `/downloads`.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
   a copy button, and access state: Open, or "Token required (n tokens)", linking
   to Settings.
@@ -96,26 +104,47 @@ to `/sign-in` and back to the page afterwards.
 ### Works
 
 - Toolbar: search input (debounced 250 ms), status segmented control (Active,
-  Removed, All), Type select (from `/api/works/types`), sort select with an
-  order toggle, and the result count at the end.
+  Removed, All), Type select (from `/api/works/types`), Download select (Any,
+  Not downloaded, Partly downloaded, Downloaded, In queue), sort select with
+  an order toggle, and the result count at the end.
 - Active `circle` and `voiceActor` filters show as removable chips under the
   toolbar.
-- Table: Code (mono), Title with a second muted line "circle · voice actors",
-  Type, Sale date, Size, Files, Updated. Removed works are muted with a
-  Removed badge. Long text truncates with a title tooltip. Header cells sort.
+- Table: a checkbox, Code (mono), Title with a second muted line
+  "circle · voice actors", Type, Sale date, Size, Files, Updated. Files shows
+  `downloaded / total` with a check icon when complete and a spinner while
+  `downloadActive`. Removed works are muted with a Removed badge. Long text
+  truncates with a title tooltip. Header cells sort.
+- Selection: the checkbox column and a header checkbox for the page. The
+  selection is a set of codes kept in memory across pages and filters (not in
+  the URL), at most 500. While it is not empty, a bar above the table shows
+  "n selected", Clear, and a primary Download that opens a confirm dialog:
+  works, files, and size still to download (from the selected rows'
+  `linkCount`, `downloadedLinkCount`, and sizes), the free space and pending
+  bytes from QueueStatus, and Download. The result toasts the queued count
+  and lists skipped works with their reason; queued works leave the selection.
+  A `507` or `503` shows its message in the dialog.
 - Pager: page size (25, 50, 100), previous and next, page numbers with gaps.
-- All list state lives in the URL query (`q`, `status`, `type`, `circle`,
-  `voiceActor`, `sort`, `order`, `page`, `pageSize`, `work`), so Back, reload,
-  and shared links restore the view. Defaults are left out of the URL.
+- All list state lives in the URL query (`q`, `status`, `type`, `download`,
+  `circle`, `voiceActor`, `sort`, `order`, `page`, `pageSize`, `work`), so
+  Back, reload, and shared links restore the view. Defaults are left out of
+  the URL.
 - Selecting a row sets `work=<code>` and opens the detail drawer: a 30rem panel
   beside the table on wide screens, a full-height sheet on narrow ones; Esc and
   the close button clear `work`.
 - Drawer content: the code with a copy button; the title (serif); badges for
   type and Removed; a definition list (circle and each voice actor are buttons
   that set the list filter; sale date; tags; note; archive size; MP3 size;
-  first and last import as links; changed revision); and Files: file name
-  (mono), size, a copy-link icon button per file, the total, and "Copy all
-  links". Downloads come in v2; no download control in v1.
+  first and last import as links; changed revision); and Files.
+- Files: per file a checkbox, the file name (mono), size, its state (a
+  Downloaded badge with the date in a tooltip, Queued, a percent while
+  running), and a copy-link icon button; then the total, "Copy all links",
+  and a primary "Download (size)" for the checked files. Files not yet
+  downloaded and not in the queue start checked. Download sends
+  `linkIds` for the checked files without a dialog, shows the toast, and
+  refreshes the drawer, which then polls the work every 2 seconds while any of
+  its files is queued or running. Below, the work's downloads
+  (`GET /api/downloads?work=<code>&view=history`, latest 5) with status and a
+  link to each.
 - Loading uses skeleton rows; an error replaces the table with a retry card
   while the toolbar stays usable.
 
@@ -138,6 +167,28 @@ to `/sign-in` and back to the page afterwards.
   table (row, code, type, message, raw value cut to one line and expandable),
   with a type filter, paging, and "Download CSV".
 
+### Downloads
+
+- Header actions: Pause or Resume (the queue's state decides which).
+- Queue card: state badge (Running, Idle, Paused with its reason in words:
+  by you, disk space low, MEGA transfer quota, MEGAcmd unavailable, MEGA
+  signed out), running and queued item counts, pending size, and the disk as a
+  bar of used / total with the minimum free space marked. When `available` is
+  false, an error state with its `message` replaces the counts.
+- Active list (`view=active`, polled every 2 seconds while not empty, else
+  every 15): per download, the code (mono) and title, the folder (mono,
+  muted), a progress bar of `doneBytes / totalBytes` with the file counts, and
+  Cancel (with a confirm). A row expands to its items: file name, size,
+  status badge, percent while running. A row's title opens `/downloads/:id`.
+- History table (`view=history`, paged): finished (relative), code, title,
+  status badge, files (`completed / total`), size, duration. A row opens
+  `/downloads/:id`.
+- Download detail: the summary (work as a link to `/works?work=<code>`,
+  folder, times, counts) and the items table (position, file name, size,
+  status, attempts, error code, message cut to one line and expandable).
+  Retry (when any item failed or was canceled) and Cancel (while active) in
+  the header.
+
 ### MEGA
 
 - Status card: MEGAcmd version or "Not installed" (with the missing commands),
@@ -148,7 +199,8 @@ to `/sign-in` and back to the page afterwards.
   or when "I have a 2FA code" is chosen. Signing in can take half a minute; the
   button shows progress and the form stays disabled.
 - Signed in: a "Sign out of MEGA" outline-destructive button with a confirm
-  dialog.
+  dialog. While download items run, the dialog says they stop and the queue
+  pauses.
 
 ### Settings
 
@@ -159,6 +211,11 @@ to `/sign-in` and back to the page afterwards.
   environment".
 - Import: the large-removal threshold (number input, percent, 1 to 100) and
   Save.
+- Downloads: concurrent downloads (1 to 8), folder template (mono text input
+  with the variables as buttons that insert themselves, and a live preview
+  from `GET /api/downloads/folder-preview`, debounced 250 ms, showing the
+  rendered folder or the validation message), minimum free space (GB), and
+  Save. Each card saves only its own section.
 - About: version.
 
 ### Sign-in
@@ -170,8 +227,9 @@ A centered card with the wordmark, a password field, and Sign in.
 ```text
 frontend/src/
   app/          App, router, shell (sidebar, header), theme mode, session gate
-  pages/        Overview, Works, Imports, ImportDetail, Mega, Settings, SignIn
-  features/     works/ (list state <-> URL, table, drawer), imports/ (upload, job polling)
+  pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Mega, Settings, SignIn
+  features/     works/ (list state <-> URL, table, drawer, selection), imports/ (upload, job polling),
+                downloads/ (queue polling, progress, request dialog)
   components/ui primitives copied from Kikoto
   lib/          api client (fetch wrapper, X-DLTree-Request header, error type), format (bytes, dates, numbers), i18n setup
   i18n/en.json  every UI string
@@ -182,7 +240,9 @@ frontend/src/
 - Package manager: npm, as in Kikoto, with a committed `package-lock.json`.
   Node 24 (`.nvmrc`).
 - Tests (Vitest): the works URL-state parser and serializer, the byte and date
-  formatters, the API error mapping. No browser tests in v1.
+  formatters, the API error mapping, the works selection (page toggle, the
+  500 cap, removal after a request), and the drawer's default file selection.
+  No browser tests.
 - Dev: `npm run dev` serves on 127.0.0.1:5173 and proxies `/api` and
   `/work-index` to `127.0.0.1:7648`. `VITE_MOCK=1` turns on a dev-only mock of
   the Admin API (a Vite plugin with synthetic data) so the UI can be built

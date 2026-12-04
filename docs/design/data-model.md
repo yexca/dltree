@@ -1,6 +1,7 @@
 # DLTree: Data Model and Import
 
-The schema is [`backend/migrations/0001_init.sql`](../../backend/migrations/0001_init.sql).
+The schema is [`backend/migrations/0001_init.sql`](../../backend/migrations/0001_init.sql)
+plus `0002_downloads.sql` (the download columns and tables below).
 This page gives the rules the columns follow. Times are RFC 3339 UTC text.
 Booleans are `0`/`1` integers.
 
@@ -13,6 +14,8 @@ Booleans are `0`/`1` integers.
 | `works` | One row per work code ever imported. Soft-deleted when a full-sync import no longer lists it. |
 | `voice_actors`, `work_voice_actors` | Voice actor names split from `works.voice_actors_raw`, in source order. |
 | `download_links` | MEGA links per work. A changed link set soft-deletes the old rows and inserts new ones, so history stays. |
+| `downloads` | One row per download request for one work: its folder and status. Never deleted. |
+| `download_items` | One row per link of a download: what `mega-get` did with it. |
 | `api_tokens` | Work Index tokens created in the UI, stored as hashes. |
 | `admin_sessions` | Admin UI sessions, stored as hashes. |
 | `settings` | Administrator settings as key/value text. |
@@ -33,6 +36,7 @@ Booleans are `0`/`1` integers.
 | `first_import_id`, `last_import_id` | First import that listed the work, and the last one. |
 | `changed_revision` | Id of the import that last changed an index-visible field (`code` on insert, `title`, `circle`, `size_bytes`) or flipped `is_deleted`. |
 | `created_at`, `updated_at` | Insert time, and the last time any stored field or the link set changed. |
+| `downloaded_link_count` | Active links with `downloaded_at` set. Kept in step by the sync engine and by completed downloads; never moves `updated_at` or `changed_revision`. |
 
 ### `download_links`
 
@@ -45,6 +49,44 @@ that group's array, counting skipped invalid items. Only active rows
 each link written as `group \x1f order \x1f file_name \x1f url \x1f size_bytes \x1e`
 (decimal numbers, no spaces). An empty set hashes the empty string.
 
+`downloaded_at` is the time a download of that URL for that work last
+completed, or `NULL`. A completed item sets it on every row of the work with
+the item's URL. A changed link set copies it to each new row from the newest
+row of the same work with the same `url` (active or not), so a rewritten link
+set keeps what was already downloaded.
+
+### `downloads` and `download_items`
+
+[Downloads](downloads.md) gives the queue rules; these are the columns.
+
+`downloads`:
+
+| Column | Rule |
+| --- | --- |
+| `work_id` | The work (works are never hard-deleted). |
+| `folder` | Rendered folder, relative to `DLTREE_DOWNLOADS_DIR`, `/`-separated. Fixed when the row is created. |
+| `status` | `queued`, `running`, `completed`, `failed`, `canceled`; follows the items. |
+| `total_bytes` | Sum of the items' `size_bytes`. |
+| `created_at`, `started_at`, `finished_at` | Created; first item started; no item active any more (cleared by a retry). |
+
+`download_items`:
+
+| Column | Rule |
+| --- | --- |
+| `download_id` | Its download (`ON DELETE CASCADE`). |
+| `link_id` | The `download_links` row it fetches. |
+| `position` | 0-based order within the download, from the work's link order. |
+| `file_name`, `size_bytes` | Copied from the link when queued. |
+| `status` | `queued`, `running`, `completed`, `failed`, `canceled`. |
+| `attempts` | Times it has started. |
+| `exit_code`, `error_code`, `message` | Last run: `mega-get`'s exit code; `link_removed`, `link_unavailable`, `mega_failed`, `stalled`, or `NULL`; MEGAcmd's text without the URL (or `already present`). |
+| `started_at`, `finished_at` | Last start; last finish (`NULL` while queued or running). |
+
+Indexes serve the queue (`status, download_id, position`), "is this link
+already queued" (`link_id, status`), a download's items
+(`download_id, position`), the active and history lists of downloads
+(`status, id`), and a work's downloads (`work_id, status`).
+
 ### `api_tokens`
 
 A token is `dlt_` followed by 43 base64url characters (32 random bytes).
@@ -56,6 +98,11 @@ is its last four characters. `internal/tokens` owns this format.
 | Key | Type | Default |
 | --- | --- | --- |
 | `import.large_removal_threshold_percent` | integer 1 to 100 | `10` |
+| `download.concurrency` | integer 1 to 8 | `2` |
+| `download.folder_template` | template, see [Folder Template](downloads.md#folder-template) | `{code}` |
+| `download.min_free_mb` | integer 0 to 1048576 | `10240` |
+| `download.paused` | `0` or `1` | `0` |
+| `download.pause_reason` | `manual`, `disk_space`, `mega_quota`, `mega_unavailable`, `mega_signed_out`, or empty | empty |
 
 ## Normalization
 
@@ -133,7 +180,10 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
    - Links: unless the JSON root was invalid, compare `set_hash` with the
      active set. On a difference, soft-delete the active rows
      (`deleted_import_id`, `deleted_at`), insert the new ones, count a link set
-     change, and recompute `link_count`, `link_bytes`, `size_bytes`.
+     change, and recompute `link_count`, `link_bytes`, `size_bytes`, and
+     `downloaded_link_count`. Each new row takes `downloaded_at` as described
+     under [`download_links`](#download_links). Queued download items keep
+     pointing at the old rows; the scheduler fails them with `link_removed`.
    - A change to `title`, `circle`, or `size_bytes` sets `changed_revision`.
    - Report progress every 500 rows and check for cancellation. `Total` is
      the row count a legacy database reports, or for a workbook the last row
@@ -194,4 +244,9 @@ through the same engine, opened read-only:
   `link_order`, `id`; `mega_url` becomes `url`. A link with an empty file name
   or URL, or a negative size, is an `invalid_mega_link_item` and is skipped.
 - Row numbers in errors are the legacy `works.id`.
+- Downloads: when the legacy `downloads` table has a row with
+  `status = 'completed'` for a work, every active link of that work whose
+  `downloaded_at` is `NULL` gets the newest such row's `requested_at`
+  (normalized to RFC 3339 UTC), and `downloaded_link_count` is recomputed. The
+  legacy table records whole works, not links, so this is the closest match.
 - Any other schema version is `unreadable_file`.

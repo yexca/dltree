@@ -1,9 +1,10 @@
 # DLTree: Overview
 
 DLTree is a self-hosted web application that imports DL tree workbooks into
-SQLite, lets an administrator browse every work, manages a MEGAcmd login, and
-serves the read-only [Work Index API](work-index-api.md) that Kikoto reads as a
-source of type `dltree`.
+SQLite, lets an administrator browse every work, manages a MEGAcmd login,
+downloads works through a queue, and serves the read-only
+[Work Index API](work-index-api.md) that Kikoto reads as a source of type
+`dltree`.
 
 It is a Go and TypeScript rewrite of DLTreeDownloader-SQLite (a Python CLI). It
 does not read or write that project's database in place. It can import one
@@ -27,12 +28,24 @@ once, through the legacy import (see [Data Model](data-model.md#legacy-import)).
 - An optional admin password for the web UI.
 - One Docker image (Go server, web assets, MEGAcmd) and a `docker-compose.yml`.
 
-### Not in v1
+### v2
 
-- Downloads through `mega-get`, download queue, disk-space checks. The schema
-  keeps every link (with history) so v2 can add them without a migration of
-  existing rows.
+- [Downloads](downloads.md): fetch a work's MEGA links with `mega-get` into
+  `DLTREE_DOWNLOADS_DIR`, under a folder template, choosing files in the work
+  drawer or many works at once from the Works list.
+- A download queue kept in SQLite: concurrency setting, pause and resume,
+  cancel and retry, automatic pause on low disk space or MEGA transfer quota,
+  and resumption after a restart.
+- A free-space check when downloads are requested and before each file
+  starts.
+- A per-link downloaded mark that survives link-set rewrites, a work-level
+  download filter, and a Downloads page with live progress and history.
+
+### Not Planned Yet
+
 - Voice actor and circle pages, favorites, tag parsing.
+- Bandwidth limits, file ownership other than root, and scanning the
+  download directory for files DLTree did not download.
 - More UI locales. Every string goes through i18next; only English ships.
 - Multiple users or roles.
 
@@ -44,14 +57,15 @@ browser (React SPA)        Kikoto (dltree source)
         v                           v
 +--------------------- dltree serve (one Go process) ---------------------+
 | httpapi: routing, admin auth, CSRF guard, static SPA, /healthz           |
-|   |-- works, imports, jobs, settings, tokens   (admin API)               |
+|   |-- works, imports, jobs, downloads, settings, tokens   (admin API)    |
 |   |-- mega handler  -> internal/mega -> exec mega-* (MEGAcmd)            |
 |   `-- workindex handler (token auth)                                     |
 | jobs (in-memory) -> importer.Run -> sync engine                          |
+| downloads scheduler (queue in SQLite) -> mega-get, mega-transfers        |
 | store: SQLite (WAL) one writer pool + read pool, embedded migrations     |
 +--------------------------------------------------------------------------+
-        |                                   |
-   /config/dltree.db                /root/.megaCmd (session)
+        |                         |                        |
+   /config/dltree.db     /root/.megaCmd (session)     /downloads
 ```
 
 - One binary, `dltree`, with subcommands `serve` (default), `import`,
@@ -69,7 +83,7 @@ browser (React SPA)        Kikoto (dltree source)
 ```text
 backend/
   cmd/dltree/            main.go (dispatch), serve.go, import.go
-  migrations/            0001_init.sql, embedded by migrations.go
+  migrations/            0001_init.sql, 0002_downloads.sql, embedded by migrations.go
   internal/
     buildinfo/           version string set by -ldflags
     config/              environment configuration
@@ -81,6 +95,7 @@ backend/
     jobs/                in-memory background jobs (imports)
     auth/                admin password sessions, login throttle
     mega/                MEGAcmd client and its /api/mega handler
+    downloads/           download queue: requests, scheduler, folder template, disk space
     workindex/           /work-index/v1 handler
     httpapi/             server composition, middleware, admin handlers
 frontend/                React + TypeScript + Vite + Tailwind SPA
@@ -89,8 +104,10 @@ Dockerfile, docker-compose.yml, Makefile, VERSION
 ```
 
 Dependencies point inward: `cmd -> httpapi -> (works, jobs, auth, mega,
-workindex, importer) -> (store, httpx, tokens, config)`. A domain package never
-imports `httpapi`.
+workindex, importer, downloads) -> (store, httpx, tokens, config)`. A domain
+package never imports `httpapi`. `downloads` runs MEGAcmd through a small
+interface of its own that `mega.Client` satisfies, and `cmd/dltree/serve.go`
+wires them together, so either side is tested with a fake of the other.
 
 ## Configuration
 
@@ -101,6 +118,7 @@ Every setting is an environment variable. The defaults suit the container.
 | `DLTREE_HTTP_ADDR` | `0.0.0.0:7648` | Listen address. |
 | `DLTREE_CONFIG_DIR` | `/config` | Database and other durable state. |
 | `DLTREE_CACHE_DIR` | `/cache` | Uploads in progress; safe to delete while stopped. |
+| `DLTREE_DOWNLOADS_DIR` | `/downloads` | Downloaded files, and `.dltree-partial/` for files in transfer. |
 | `DLTREE_DB_PATH` | `$DLTREE_CONFIG_DIR/dltree.db` | SQLite database. |
 | `DLTREE_STATIC_DIR` | `/app/static` | Built web assets. Empty disables the UI. |
 | `DLTREE_ADMIN_PASSWORD` | empty | When set, the web UI and `/api/*` need a sign-in. |
@@ -111,7 +129,7 @@ Every setting is an environment variable. The defaults suit the container.
 | `DLTREE_DB_READ_CONNECTIONS` | `4` | Size of the read pool. |
 
 For local development, `make dev-backend` sets `DLTREE_HTTP_ADDR=127.0.0.1:7648`
-and points the directories under `./.dev/`.
+and points the directories (downloads included) under `./.dev/`.
 
 ## Security Model
 
@@ -131,6 +149,11 @@ and points the directories under `./.dev/`.
   `message` fields never carry tokens or paths.
 - The MEGA password is passed to `mega-login` as an argument, never logged, and
   redacted from any command output the API returns.
+- MEGA URLs carry their decryption key. They appear only in the admin work
+  detail; `mega-get` output is stored and returned with the URL removed, and
+  command arguments are never logged.
+- Download folders come from the template only, rendered segment by segment,
+  so no work field can reach outside `DLTREE_DOWNLOADS_DIR`.
 - Fixtures and docs use synthetic codes (`RJ01000001`) and reserved domains
   (`mega.example`). Never commit a real workbook, database, or MEGA session.
 
@@ -140,7 +163,10 @@ and points the directories under `./.dev/`.
 | --- | --- |
 | Full-sync imports with a large-removal guard | Each workbook is a complete snapshot, and removals are what let Kikoto drop stale codes. The guard stops a truncated file from emptying the index. |
 | Revision = id of the last import that changed an index entry | Import ids only grow and are never reused, as the contract requires. No extra counter to keep consistent. |
-| Soft delete for works and links | Removed works come back when a later workbook lists them, and link history stays for v2 downloads. |
+| Soft delete for works and links | Removed works come back when a later workbook lists them, and link history keeps downloaded marks across link-set rewrites. |
+| Download queue in SQLite, import jobs in memory | A download queue runs for hours and must outlive a restart; an import is one short job whose history is already in `imports`. |
+| One blocking `mega-get` per file, each into its own staging directory | DLTree owns order, concurrency, and cancellation; a per-item destination identifies its MEGAcmd transfer and keeps partial files out of the library. |
+| Downloads never touch `changed_revision` | The Work Index API answers what the workbook says, not what is on disk. |
 | In-memory jobs, durable `imports` rows | A job is only the live progress view; history and errors live in the database. A server restart marks a `running` import row `failed`. |
 | One process serves both APIs | One container, one port. Different auth on each prefix. |
 | Polling for job progress | A 1-second poll is enough for one import at a time and avoids SSE plumbing through proxies. |

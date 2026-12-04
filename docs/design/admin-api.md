@@ -34,7 +34,8 @@ built against this page; change it first when a shape must change.
 Common error codes: `invalid_request` (400), `unauthorized` (401),
 `forbidden` (403), `not_found` (404), `import_running` (409),
 `payload_too_large` (413), `unsupported_file` (415), `rate_limited` (429, with
-`Retry-After`), `internal` (500). MEGA routes add their own, listed there.
+`Retry-After`), `internal` (500), `downloads_unavailable` (503),
+`insufficient_storage` (507). MEGA routes add their own, listed there.
 
 ## Session
 
@@ -69,16 +70,18 @@ last seen extends it, and the response sends the cookie again with the new
 ```json
 {
   "works": { "active": 12345, "removed": 12 },
-  "links": { "active": 34567, "activeBytes": 98765432109876 },
+  "links": { "active": 34567, "activeBytes": 98765432109876, "downloaded": 1234 },
   "index": { "revision": 42, "entryCount": 12345, "updatedAt": "2026-01-01T00:00:00Z" },
   "lastImport": null,
-  "workIndex": { "tokenRequired": true, "tokenCount": 1, "envToken": false }
+  "workIndex": { "tokenRequired": true, "tokenCount": 1, "envToken": false },
+  "downloads": { "running": 1, "queued": 4, "paused": false, "pauseReason": null }
 }
 ```
 
 `lastImport` is the newest [ImportSummary](#importsummary) of any status
 (a running one included), or `null`. `links` counts active links of active
-works. `workIndex.tokenRequired` is true when a token exists or `envToken` is
+works; `downloaded` those with `downloadedAt` set. `downloads` counts items,
+as in [QueueStatus](#queuestatus). `workIndex.tokenRequired` is true when a token exists or `envToken` is
 true.
 
 ## Works
@@ -92,6 +95,7 @@ true.
 | `type` | Exact `work_type`. | none |
 | `circle` | Exact `circle`. | none |
 | `voiceActor` | Exact voice actor name (through `work_voice_actors`). | none |
+| `download` | `none` (has links, none downloaded), `partial` (some), `complete` (has links, all downloaded), `active` (has a `queued` or `running` download) | none |
 | `sort` | `code`, `title`, `circle`, `saleDate`, `size`, `updated` | `code` |
 | `order` | `asc`, `desc` | `asc` (`desc` for `updated`) |
 | `page`, `pageSize` | see conventions | |
@@ -99,8 +103,8 @@ true.
 Ties break by `code` ascending, in both orders. `NULL` sorts last in both
 orders. `q` matching is case-insensitive for ASCII letters only (SQLite
 `LIKE`); `%` and `_` in `q` match themselves. A page past the end returns no
-items with the real `total`. Unknown `status`, `sort`, or `order` values, and
-out-of-range `page`/`pageSize`, are `400 invalid_request`.
+items with the real `total`. Unknown `status`, `download`, `sort`, or `order`
+values, and out-of-range `page`/`pageSize`, are `400 invalid_request`.
 
 ```json
 {
@@ -115,6 +119,8 @@ out-of-range `page`/`pageSize`, are `400 invalid_request`.
       "sizeBytes": 123456789,
       "linkCount": 2,
       "linkBytes": 130000000,
+      "downloadedLinkCount": 1,
+      "downloadActive": false,
       "deleted": false,
       "updatedAt": "2026-01-01T00:00:00Z"
     }
@@ -124,6 +130,8 @@ out-of-range `page`/`pageSize`, are `400 invalid_request`.
   "pageSize": 50
 }
 ```
+
+`downloadActive` is true while the work has a `queued` or `running` download.
 
 ### `GET /api/works/types`
 
@@ -151,6 +159,7 @@ otherwise `404 not_found`.
   "sizeBytes": 123522252,
   "linkCount": 2,
   "linkBytes": 130000000,
+  "downloadedLinkCount": 1,
   "deleted": false,
   "deletedAt": null,
   "firstImportId": 1,
@@ -159,12 +168,23 @@ otherwise `404 not_found`.
   "createdAt": "2026-01-01T00:00:00Z",
   "updatedAt": "2026-01-01T00:00:00Z",
   "links": [
-    { "id": 10, "group": "C", "order": 0, "fileName": "RJ01000001.zip", "sizeBytes": 120000000, "url": "https://mega.example/file/abc" }
+    {
+      "id": 10,
+      "group": "C",
+      "order": 0,
+      "fileName": "RJ01000001.zip",
+      "sizeBytes": 120000000,
+      "url": "https://mega.example/file/abc",
+      "downloadedAt": "2026-01-02T00:00:00Z",
+      "activeDownload": null
+    }
   ]
 }
 ```
 
-`links` are the active links in `group`, `order` order.
+`links` are the active links in `group`, `order` order. `activeDownload` is
+`{ "downloadId": 7, "itemId": 21, "status": "running", "doneBytes": 50000000 }`
+while a `queued` or `running` item fetches the link, else `null`.
 
 ## Imports
 
@@ -298,6 +318,150 @@ first.
 
 One Job, or `404` (also once it has been dropped).
 
+## Downloads
+
+[Downloads](downloads.md) gives the queue rules behind these routes. Download
+records live in the database; nothing here is a Job. A non-numeric or unknown
+`{id}` is `404 not_found`. Every mutating route answers `409 import_running`
+while an import runs, and `503 downloads_unavailable` when downloads are
+[unavailable](downloads.md#unavailable) (cancel and pause excepted: they
+still work).
+
+### QueueStatus
+
+```json
+{
+  "available": true,
+  "message": null,
+  "paused": false,
+  "pauseReason": null,
+  "concurrency": 2,
+  "running": 1,
+  "queued": 4,
+  "pendingBytes": 480000000,
+  "disk": { "freeBytes": 500000000000, "totalBytes": 1000000000000, "minFreeBytes": 10737418240 }
+}
+```
+
+`running` and `queued` count items. `pendingBytes` is what queued and running
+items still have to fetch. `pauseReason` is `manual`, `disk_space`,
+`mega_quota`, `mega_unavailable`, `mega_signed_out`, or `null`. `disk` is
+`null` when the downloads directory cannot be read. `message` says why
+downloads are unavailable, without a path, and is `null` otherwise.
+
+### `GET /api/downloads/queue`
+
+QueueStatus.
+
+### `PUT /api/downloads/queue`
+
+Body `{ "paused": true }` pauses with reason `manual`; `{ "paused": false }`
+resumes. Returns QueueStatus.
+
+### DownloadSummary
+
+```json
+{
+  "id": 7,
+  "workCode": "RJ01000001",
+  "workTitle": "Example title",
+  "folder": "RJ01000001",
+  "status": "running",
+  "counts": { "total": 3, "queued": 1, "running": 1, "completed": 1, "failed": 0, "canceled": 0 },
+  "totalBytes": 360000000,
+  "doneBytes": 170000000,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "startedAt": "2026-01-01T00:00:02Z",
+  "finishedAt": null
+}
+```
+
+`folder` is relative to the downloads directory. `doneBytes` is the size of the
+completed items plus what running items have staged.
+
+### Download
+
+A DownloadSummary with `items`, in `position` order:
+
+```json
+{
+  "id": 21,
+  "linkId": 10,
+  "position": 1,
+  "fileName": "RJ01000001.part2.rar",
+  "sizeBytes": 120000000,
+  "status": "running",
+  "doneBytes": 50000000,
+  "attempts": 1,
+  "exitCode": null,
+  "errorCode": null,
+  "message": null,
+  "startedAt": "2026-01-01T00:01:00Z",
+  "finishedAt": null
+}
+```
+
+`errorCode` is `link_removed`, `link_unavailable`, `mega_failed`, `stalled`,
+or `null`.
+
+### `GET /api/downloads`
+
+| Parameter | Values | Default |
+| --- | --- | --- |
+| `view` | `active` (queued and running, in queue order) or `history` (the others, newest `finishedAt` first, then id descending) | `active` |
+| `work` | A work code (exact, then case-insensitive); only its downloads. An unknown code gives an empty list. | none |
+| `page`, `pageSize` | see conventions | |
+
+Paged DownloadSummary items.
+
+### `POST /api/downloads`
+
+```json
+{ "works": [ { "code": "RJ01000001", "linkIds": null }, { "code": "RJ01000002", "linkIds": [11, 12] } ] }
+```
+
+1 to 500 works, each code once (matched as in `GET /api/works/{code}`;
+removed works are allowed). `linkIds` `null` takes every active link not yet
+downloaded; a list (not empty) takes exactly those, which must be active links
+of that work. `202`:
+
+```json
+{
+  "downloads": [ DownloadSummary ],
+  "skipped": [ { "code": "RJ01000002", "reason": "already_downloaded" } ]
+}
+```
+
+Downloads are created in request order. `reason` is `already_downloaded`,
+`already_queued`, or `no_links`. Errors: `400 invalid_request` (bad body, an
+unknown code, which the message names, a code twice, a link that is not an
+active link of its work; nothing is queued), `409 import_running`,
+`503 downloads_unavailable`, `507 insufficient_storage` (the message gives the
+free, pending, requested, and minimum sizes).
+
+### `GET /api/downloads/{id}`
+
+One Download.
+
+### `POST /api/downloads/{id}/cancel`
+
+Cancels its queued and running items; returns the Download. A finished
+download is returned unchanged.
+
+### `POST /api/downloads/{id}/retry`
+
+Queues its `failed` and `canceled` items again; returns the Download. With
+nothing to retry it is returned unchanged. `507 insufficient_storage` as for a
+new request.
+
+### `GET /api/downloads/folder-preview`
+
+`?template=<template>&code=<code>`. Renders the template (the stored one when
+`template` is absent) for the work (an example work when `code` is absent or
+unknown: `RJ01000001`, "Example title", "Example circle", "Example VA",
+`Voice`, `2026-01-01`). `{ "folder": "Example circle/RJ01000001" }`, or
+`400 invalid_request` naming what is wrong with the template.
+
 ## MEGA
 
 Implemented by `internal/mega`, mounted at `/api/mega/` behind the admin
@@ -317,7 +481,8 @@ answers.
     "logout": "/usr/bin/mega-logout",
     "df": "/usr/bin/mega-df",
     "version": "/usr/bin/mega-version",
-    "get": "/usr/bin/mega-get"
+    "get": "/usr/bin/mega-get",
+    "transfers": "/usr/bin/mega-transfers"
   },
   "loggedIn": true,
   "email": "user@example.com",
@@ -359,19 +524,29 @@ Returns MegaStatus. `503 mega_unavailable`, `504 mega_timeout` as above. When
 MEGAcmd answers but refuses, the response is still `200` with MEGAcmd's text in
 `message`. Signing out while signed out succeeds.
 
+Before `mega-logout` runs, the download queue pauses with `mega_signed_out` and
+its running items go back to `queued` (see
+[Queue Control](downloads.md#queue-control)).
+
 ## Settings
 
 ### `GET /api/settings`
 
 ```json
-{ "import": { "largeRemovalThresholdPercent": 10 } }
+{
+  "import": { "largeRemovalThresholdPercent": 10 },
+  "download": { "concurrency": 2, "folderTemplate": "{code}", "minFreeMB": 10240 }
+}
 ```
 
 ### `PUT /api/settings`
 
-Same body; returns the stored settings. `largeRemovalThresholdPercent` must be
-an integer from 1 to 100; anything else, a missing `import`, or an unknown
-field is `400 invalid_request`.
+Same body, where either section may be left out (it keeps its stored values);
+returns all stored settings. `largeRemovalThresholdPercent` is an integer from
+1 to 100, `concurrency` from 1 to 8, `minFreeMB` from 0 to 1048576, and
+`folderTemplate` follows [Folder Template](downloads.md#folder-template). A
+section must carry all of its fields. Anything else, an empty body, or an
+unknown field is `400 invalid_request`, and nothing is stored.
 
 ## Work Index Tokens
 

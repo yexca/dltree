@@ -22,9 +22,9 @@ only the runtime stage differs per target platform.
 
 - `ENTRYPOINT ["tini", "--", "/app/dltree"]`, `CMD ["serve"]`, `EXPOSE 7648`.
 - The image sets the container defaults `DLTREE_HTTP_ADDR=0.0.0.0:7648`,
-  `DLTREE_CONFIG_DIR=/config`, `DLTREE_CACHE_DIR=/cache`, and
-  `DLTREE_STATIC_DIR=/app/static`, and creates `/config`, `/cache`, and
-  `/root/.megaCmd`.
+  `DLTREE_CONFIG_DIR=/config`, `DLTREE_CACHE_DIR=/cache`,
+  `DLTREE_DOWNLOADS_DIR=/downloads`, and `DLTREE_STATIC_DIR=/app/static`, and
+  creates `/config`, `/cache`, `/downloads`, and `/root/.megaCmd`.
 - `HEALTHCHECK --interval=30s --timeout=5s --start-period=30s
   --start-interval=2s --retries=3 CMD ["/app/dltree", "healthcheck"]`.
   `dltree healthcheck` sends `GET /healthz` to the port of `DLTREE_HTTP_ADDR`
@@ -46,12 +46,12 @@ only the runtime stage differs per target platform.
 | --- | --- |
 | `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another. |
 | `make docker-build-multiarch` | `docker buildx build` for `linux/amd64,linux/arm64` into the build cache (nothing loaded or pushed). |
-| `make smoke` | Builds the image, runs it on a free `127.0.0.1` port with tmpfs `/config`, `/cache`, and `/root/.megaCmd` and `DLTREE_INDEX_TOKEN` set, waits up to 60 seconds for Docker's health check, checks `GET /healthz` (`200`), `GET /api/session` (`200`), `GET /work-index/v1/health` without a token (`401`) and with it (`200`), then removes the container. It prints the container log when a check fails. |
+| `make smoke` | Builds the image, runs it on a free `127.0.0.1` port with tmpfs `/config`, `/cache`, `/downloads`, and `/root/.megaCmd` and `DLTREE_INDEX_TOKEN` set, waits up to 60 seconds for Docker's health check, checks `GET /healthz` (`200`), `GET /api/session` (`200`), `GET /work-index/v1/health` without a token (`401`) and with it (`200`), `GET /api/downloads/queue` (`200` with `available: true`), then removes the container. It prints the container log when a check fails. |
 
 ## MEGAcmd
 
 `internal/mega` runs `mega-whoami`, `mega-df`, `mega-version`, `mega-login`,
-and `mega-logout` (and `mega-get` in v2). Each is a small script that calls
+`mega-logout`, `mega-get`, and `mega-transfers`. Each is a small script that calls
 `mega-exec`, which talks to `mega-cmd-server` over a socket under
 `/root/.megaCmd` and exits with the absolute value of MEGAcmd's error code.
 What DLTree relies on (MEGAcmd 2.7.1; `observed` came from the image,
@@ -71,6 +71,8 @@ What DLTree relies on (MEGAcmd 2.7.1; `observed` came from the image,
 | `mega-login`, signed in already | `Already logged in. Please log out first.` | 54 | source |
 | `mega-logout`, signed in or out | `Logging out...` | 0 | observed |
 | server unreachable | `Unable to connect to service: ...`, `Please ensure mega-cmd-server is running`, `MEGAcmd Server is not responding` | | source |
+| `mega-get --help` | `get [-m] [-q] [--ignore-quota-warn] [--use-pcre] [--password=PASSWORD] exportedlink\|remotepath [localpath]`; a file whose destination exists with the same contents is not downloaded again, one with other contents gets a ` (NUM)` name | 0 | observed |
+| `mega-transfers --help` | `transfers [-c TAG\|-a] \| [-r TAG\|-a] \| [-p TAG\|-a] [--only-downloads \| --only-uploads] [SHOWOPTIONS]`, with `--output-cols=`, `--col-separator=`, `--show-completed`, `--limit=N` | 0 | observed |
 
 DLTree calls `mega-login [--auth-code=NNNNNN] -- <email> <password>`: `--`
 ends MEGAcmd's options, so a password that starts with `-` stays a password.
@@ -83,6 +85,16 @@ mega-cmd`, then `login <email>`, which prompts for the password).
 Commands run with an empty stdin, a 60-second timeout, and at most 16 KiB of
 each output stream kept. The test fixtures in
 `backend/internal/mega/testdata/` hold these outputs.
+
+Downloads call `mega-get <url> <staging dir>` with no timeout (the scheduler's
+stall check ends a stuck one) and keep the last 16 KiB of its output, with the
+URL removed before anything is stored or logged. They call
+`mega-transfers --only-downloads` with `--output-cols` and `--col-separator` to
+find a transfer by destination, and `-c <tag>` or `-c -a` to cancel. A staging
+directory is `$DLTREE_DOWNLOADS_DIR/.dltree-partial/<item id>`, so the only
+character MEGAcmd's quoting cannot carry is a `"` in `DLTREE_DOWNLOADS_DIR`;
+downloads are unavailable then. [Downloads](downloads.md#megacmd-facts-to-confirm)
+lists what remains to observe about these two commands.
 
 ## Compose
 
@@ -103,6 +115,7 @@ services:
       - ./config:/config
       - ./config/mega:/root/.megaCmd
       - ./cache:/cache
+      - ${DLTREE_DOWNLOADS_HOST_DIR:-./downloads}:/downloads
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 30s
@@ -117,7 +130,12 @@ services:
   named volume and over two minutes on the bind mount. There, use named volumes
   for `/config`, `/root/.megaCmd`, and `/cache` (copy files in and out with
   `docker cp`), or keep the project inside the WSL 2 file system.
-- v2 adds `./downloads:/downloads`.
+- `/downloads` receives the downloaded files, under the folder template, plus
+  the `.dltree-partial/` staging directory, which must stay on the same file
+  system so a finished file moves by rename. `DLTREE_DOWNLOADS_HOST_DIR`
+  points it at the library folder on the host. It stays a bind mount even on
+  Docker Desktop for Windows, because the files are meant for the host. Files
+  are written as root.
 - `.env.example` lists the variables above with comments.
 
 ### Reaching DLTree From Kikoto
@@ -138,12 +156,19 @@ services:
 `dltree serve`:
 
 1. Read the configuration; create `DLTREE_CONFIG_DIR` and
-   `DLTREE_CACHE_DIR/uploads`; delete leftover uploads.
+   `DLTREE_CACHE_DIR/uploads`; delete leftover uploads. Create
+   `DLTREE_DOWNLOADS_DIR`; a failure only makes downloads
+   [unavailable](downloads.md#unavailable).
 2. Open the database and apply pending migrations.
 3. Mark `running` imports `failed` with `interrupted`.
 4. Delete expired admin sessions.
-5. Listen. On `SIGTERM`, stop accepting requests, cancel a running import (it
-   rolls back and ends `failed` with `canceled`), and exit within 20 seconds.
+5. Prepare downloads as in [Restart](downloads.md#restart): running items back
+   to `queued`, empty `.dltree-partial/`, cancel MEGAcmd's download transfers
+   (best effort, in the background, so a slow MEGAcmd never delays listening).
+   The scheduler starts once that is done.
+6. Listen. On `SIGTERM`, stop accepting requests, cancel a running import (it
+   rolls back and ends `failed` with `canceled`), stop running download items
+   back to `queued`, and exit within 20 seconds.
 
 ## CLI In The Container
 
