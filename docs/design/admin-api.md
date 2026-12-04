@@ -301,7 +301,9 @@ One Job, or `404` (also once it has been dropped).
 ## MEGA
 
 Implemented by `internal/mega`, mounted at `/api/mega/` behind the admin
-middleware.
+middleware. Any other path or method under `/api/mega/` is `404 not_found`.
+[Deployment](deployment.md#megacmd) lists the MEGAcmd outputs behind these
+answers.
 
 ### MegaStatus
 
@@ -326,22 +328,25 @@ middleware.
 ```
 
 A missing command is `null`; `installed` is true when `whoami`, `login`, and
-`logout` all resolve. `version`, `email`, and `storage` are `null` when unknown
-or signed out. `message` carries a short readable problem, such as MEGAcmd's
-server not answering.
+`logout` all resolve. `version` is MEGAcmd's `major.minor.micro`. `version`,
+`email`, and `storage` are `null` when unknown or signed out. `message` carries
+a short readable problem, such as MEGAcmd not being installed or its server
+not answering, and is `null` otherwise.
 
 ### `GET /api/mega/status`
 
-Cached for 15 seconds; `?refresh=1` bypasses the cache.
+Cached for 15 seconds; `?refresh=1` (or `true`) bypasses the cache. Always
+`200`: MEGAcmd problems go in `message`. A login or logout drops the cache.
 
 ### `POST /api/mega/login`
 
 Body `{ "email": "...", "password": "...", "authCode": "123456" | null }`.
+`authCode` is `null`, empty, or 6 digits. Logins and logouts run one at a time.
 Returns MegaStatus on success. Errors:
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `invalid_request` | Missing email or password. |
+| 400 | `invalid_request` | Missing email or password, an email without `@`, control characters in either, an `authCode` that is not 6 digits, or a password MEGAcmd's argument passing would change (one that starts with a quote, or has both a space and a `"`; see [Deployment](deployment.md#megacmd)). |
 | 400 | `mega_2fa_required` | The account needs a 2FA code and none was sent. The UI then shows the code field. |
 | 400 | `mega_login_failed` | Wrong credentials, wrong code, or another MEGAcmd refusal; `message` is MEGAcmd's text with the password removed. |
 | 409 | `mega_already_logged_in` | A session exists; sign out first. |
@@ -350,7 +355,9 @@ Returns MegaStatus on success. Errors:
 
 ### `POST /api/mega/logout`
 
-Returns MegaStatus. `503 mega_unavailable`, `504 mega_timeout` as above.
+Returns MegaStatus. `503 mega_unavailable`, `504 mega_timeout` as above. When
+MEGAcmd answers but refuses, the response is still `200` with MEGAcmd's text in
+`message`. Signing out while signed out succeeds.
 
 ## Settings
 

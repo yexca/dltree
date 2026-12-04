@@ -5,7 +5,8 @@ DOCKER_IMAGE ?= dltree:local
 DEV_DIR := $(CURDIR)/.dev
 
 .PHONY: check backend-check backend-fmt backend-vet backend-test backend-test-full backend-build \
-	frontend-install frontend-check frontend-build dev-backend dev-frontend docker-build smoke
+	frontend-install frontend-check frontend-build dev-backend dev-frontend \
+	docker-build docker-build-multiarch smoke
 
 ## Everything portable
 check: backend-check frontend-check
@@ -50,8 +51,52 @@ dev-frontend:
 	cd frontend && npm run dev
 
 ## Docker (owned by the deployment task)
-docker-build:
-	docker build -t $(DOCKER_IMAGE) .
+# DOCKER_PLATFORM builds another platform, e.g. DOCKER_PLATFORM=linux/amd64.
+DOCKER_PLATFORM ?=
+DOCKER_PLATFORMS ?= linux/amd64,linux/arm64
 
-smoke:
-	@echo "smoke: not implemented yet" && exit 1
+docker-build:
+	docker build $(if $(DOCKER_PLATFORM),--platform $(DOCKER_PLATFORM)) -t $(DOCKER_IMAGE) .
+
+# Builds every published platform into the build cache without loading it.
+docker-build-multiarch:
+	docker buildx build --platform $(DOCKER_PLATFORMS) -t $(DOCKER_IMAGE) .
+
+# Starts the image on a free local port with temporary (tmpfs) config, cache,
+# and MEGAcmd directories, waits for Docker's health check, checks /healthz,
+# GET /api/session, and the Work Index health endpoint (without and with a
+# token), then removes the container.
+SMOKE_TOKEN := smoke-test-token
+smoke: docker-build
+	@set -euo pipefail; \
+	body="$$(mktemp)"; cid=""; ok=""; \
+	cleanup() { \
+		if [ -n "$$cid" ]; then \
+			[ -n "$$ok" ] || docker logs "$$cid" 2>&1 | tail -n 40; \
+			docker rm -f "$$cid" >/dev/null; \
+		fi; \
+		rm -f "$$body"; \
+	}; \
+	trap cleanup EXIT; \
+	cid="$$(docker run -d -p 127.0.0.1::7648 -e DLTREE_INDEX_TOKEN=$(SMOKE_TOKEN) \
+		--tmpfs /config --tmpfs /cache --tmpfs /root/.megaCmd $(DOCKER_IMAGE))"; \
+	echo "smoke: container $${cid:0:12} started"; \
+	for i in $$(seq 60); do \
+		health="$$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}/{{.State.Status}}' "$$cid")"; \
+		case "$$health" in healthy/*) break ;; */exited|*/dead) echo "smoke: container stopped"; exit 1 ;; esac; \
+		[ "$$i" -lt 60 ] || { echo "smoke: not healthy after 60s ($$health)"; exit 1; }; \
+		sleep 1; \
+	done; \
+	base="http://$$(docker port "$$cid" 7648/tcp | head -n 1)"; \
+	echo "smoke: healthy at $$base"; \
+	check() { \
+		want="$$1"; path="$$2"; shift 2; \
+		code="$$(curl -sS -o "$$body" -w '%{http_code}' "$$@" "$$base$$path")"; \
+		[ "$$code" = "$$want" ] || { echo "smoke: GET $$path: $$code, want $$want"; cat "$$body"; echo; exit 1; }; \
+		echo "smoke: GET $$path -> $$code"; \
+	}; \
+	check 200 /healthz; \
+	check 200 /api/session; grep -q '"authRequired"' "$$body"; \
+	check 401 /work-index/v1/health; \
+	check 200 /work-index/v1/health -H "Authorization: Bearer $(SMOKE_TOKEN)"; grep -q '"work-index"' "$$body"; \
+	ok=1; echo "smoke: ok"

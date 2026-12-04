@@ -1,0 +1,24 @@
+# docs/design/deployment.md#compose describes this file. Copy .env.example to
+# .env to set the variables.
+services:
+  dltree:
+    image: ${DLTREE_IMAGE:-dltree:local}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7648:7648"
+    environment:
+      TZ: ${TZ:-UTC}
+      DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
+      DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
+      DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
+    volumes:
+      # The database. Under mega/, the MEGAcmd session: it opens the MEGA
+      # account without the password, so protect ./config like a credential.
+      - ./config:/config
+      - ./config/mega:/root/.megaCmd
+      # Uploads while they import.
+      - ./cache:/cache
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s

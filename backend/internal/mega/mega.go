@@ -22,6 +22,7 @@ type Config struct {
 // Client runs MEGAcmd commands. It is safe for concurrent use.
 type Client struct {
 	cfg Config
+	st  *state // client.go
 }
 
 // NewClient returns a client.
@@ -29,7 +30,7 @@ func NewClient(cfg Config) *Client {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second
 	}
-	return &Client{cfg: cfg}
+	return &Client{cfg: cfg, st: newState()}
 }
 
 // NewHandler returns the handler httpapi mounts at "/api/mega/" behind the

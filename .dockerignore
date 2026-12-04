@@ -1,0 +1,21 @@
+# Only the sources the Dockerfile copies matter; keep the context small and
+# keep runtime data (databases, workbooks, MEGA sessions) out of it.
+.git
+.claude
+.dev
+bin
+config
+cache
+downloads
+docs
+.env
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+*.xlsx
+**/node_modules
+frontend/dist
+frontend/coverage
+backend/coverage.out
+.DS_Store

@@ -4,23 +4,85 @@ One image runs the Go server, serves the web UI, and carries MEGAcmd.
 
 ## Image
 
-Multi-stage `Dockerfile` at the repository root:
+Multi-stage `Dockerfile` at the repository root. The two build stages run on
+the build host's platform (`--platform=$BUILDPLATFORM`) and cross-compile, so
+only the runtime stage differs per target platform.
 
-1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`).
-2. `golang:1.27-bookworm` builds `backend/cmd/dltree` with `CGO_ENABLED=0`
-   and `-ldflags "-X .../internal/buildinfo.Version=$(cat VERSION)"`.
-3. `debian:bookworm-slim` runtime: `ca-certificates`, `tini`, and the official
-   MEGAcmd package for Debian 12 from `https://mega.nz/linux/repo/Debian_12/`.
-   Copy the binary to `/app/dltree` and the web build to `/app/static`.
+1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`). When
+   `frontend/package.json` does not exist the stage leaves an empty `dist/`,
+   so the image builds without the web UI.
+2. `golang:1.27-bookworm` builds `backend/cmd/dltree` with `CGO_ENABLED=0`,
+   `-trimpath`, and `-ldflags "-s -w -X .../internal/buildinfo.Version=$(cat VERSION)"`.
+3. `debian:bookworm-slim` runtime: `ca-certificates`, `tini`, and `megacmd`
+   installed with apt from MEGA's signed repository
+   `https://mega.nz/linux/repo/Debian_12/` (key `Release.key`). The package's
+   own post-install script leaves a `megaio.sources` entry for the same
+   repository. The binary goes to `/app/dltree`, the web build to
+   `/app/static`, and `/app` is on `PATH`.
 
 - `ENTRYPOINT ["tini", "--", "/app/dltree"]`, `CMD ["serve"]`, `EXPOSE 7648`.
-- `HEALTHCHECK` calls `/healthz` (a `dltree healthcheck` subcommand, so the
-  image needs no curl).
+- The image sets the container defaults `DLTREE_HTTP_ADDR=0.0.0.0:7648`,
+  `DLTREE_CONFIG_DIR=/config`, `DLTREE_CACHE_DIR=/cache`, and
+  `DLTREE_STATIC_DIR=/app/static`, and creates `/config`, `/cache`, and
+  `/root/.megaCmd`.
+- `HEALTHCHECK --interval=30s --timeout=5s --start-period=30s
+  --start-interval=2s --retries=3 CMD ["/app/dltree", "healthcheck"]`.
+  `dltree healthcheck` sends `GET /healthz` to the port of `DLTREE_HTTP_ADDR`
+  with a 3-second timeout and exits 0 on `200`, so the image needs no curl. A
+  wildcard or empty host (`0.0.0.0`, `::`, `:7648`) is reached at
+  `127.0.0.1`; a specific host is used as it is.
 - Runs as root: MEGAcmd keeps its session in `$HOME/.megaCmd` and starts its
-  own server process on first use. `tini` reaps it.
-- Platforms: `linux/amd64` always. Add `linux/arm64` only if MEGA publishes an
-  arm64 Debian 12 package; check the repository listing and record the result
-  here.
+  own server process (`mega-cmd-server`) on the first `mega-*` command; the
+  server logs to `/root/.megaCmd/megacmdserver.log`. `tini` reaps it.
+- Platforms: `linux/amd64` and `linux/arm64`. MEGA publishes both for
+  Debian 12 (`amd64/` and `arm64/` in the repository listing, `megacmd`
+  2.7.1-1.1, checked 2026-12-04). Both images build from this Dockerfile and
+  answer `mega-version` (`MEGAcmd version: 2.7.1.1: code 2070101`). Sizes:
+  about 180 MB (arm64) and 160 MB (amd64).
+
+### Make Targets
+
+| Target | Does |
+| --- | --- |
+| `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another. |
+| `make docker-build-multiarch` | `docker buildx build` for `linux/amd64,linux/arm64` into the build cache (nothing loaded or pushed). |
+| `make smoke` | Builds the image, runs it on a free `127.0.0.1` port with tmpfs `/config`, `/cache`, and `/root/.megaCmd` and `DLTREE_INDEX_TOKEN` set, waits up to 60 seconds for Docker's health check, checks `GET /healthz` (`200`), `GET /api/session` (`200`), `GET /work-index/v1/health` without a token (`401`) and with it (`200`), then removes the container. It prints the container log when a check fails. |
+
+## MEGAcmd
+
+`internal/mega` runs `mega-whoami`, `mega-df`, `mega-version`, `mega-login`,
+and `mega-logout` (and `mega-get` in v2). Each is a small script that calls
+`mega-exec`, which talks to `mega-cmd-server` over a socket under
+`/root/.megaCmd` and exits with the absolute value of MEGAcmd's error code.
+What DLTree relies on (MEGAcmd 2.7.1; `observed` came from the image,
+`source` from `src/megacmdexecuter.cpp`):
+
+| Command | Output | Exit | Seen |
+| --- | --- | --- | --- |
+| first command | stderr `[Initiating MEGAcmd server in background. Log: /root/.megaCmd/megacmdserver.log]` | | observed |
+| `mega-version` | `MEGAcmd version: 2.7.1.1: code 2070101` | 0 | observed |
+| `mega-whoami`, `mega-df`, signed out | stderr `[<time> cmd ERR  Not logged in.]` | 57 | observed |
+| `mega-whoami`, signed in | `Account e-mail: <email>` | 0 | source |
+| `mega-df`, signed in | `USED STORAGE:` line with used bytes (12-character field; longer numbers are elided with `...`, so DLTree then uses the percentage) and `<pct>% of <total bytes>` | 0 | source |
+| `mega-login`, wrong password or unknown address | `Login failed: invalid email or password` | 9 | observed |
+| `mega-login`, unconfirmed account (`user@example.com` answers this) | `Login failed: unconfirmed account. Please confirm your account` | 13 | observed |
+| `mega-login`, 2FA account without `--auth-code` | prompt `Enter the code generated by your authentication app:` on stdout; with empty stdin the login then fails | | source |
+| `mega-login`, wrong 2FA code | `Login failed: incorrect authentication` | 7 | source |
+| `mega-login`, signed in already | `Already logged in. Please log out first.` | 54 | source |
+| `mega-logout`, signed in or out | `Logging out...` | 0 | observed |
+| server unreachable | `Unable to connect to service: ...`, `Please ensure mega-cmd-server is running`, `MEGAcmd Server is not responding` | | source |
+
+DLTree calls `mega-login [--auth-code=NNNNNN] -- <email> <password>`: `--`
+ends MEGAcmd's options, so a password that starts with `-` stays a password.
+`mega-exec` joins its arguments into one line, wrapping those that contain a
+space in double quotes without escaping, and the server splits the line
+again. A password that starts with `"` or `'`, or contains both a space and a
+`"`, would arrive changed, so DLTree refuses it; such an account signs in
+through the interactive shell instead (`docker compose exec -it dltree
+mega-cmd`, then `login <email>`, which prompts for the password).
+Commands run with an empty stdin, a 60-second timeout, and at most 16 KiB of
+each output stream kept. The test fixtures in
+`backend/internal/mega/testdata/` hold these outputs.
 
 ## Compose
 
