@@ -1,0 +1,198 @@
+package importer
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/url"
+	"path/filepath"
+)
+
+// legacySource reads a DLTreeDownloader-SQLite database (schema version 1)
+// read-only. Works and their links are two ordered queries merged on the
+// work id.
+type legacySource struct {
+	db    *sql.DB
+	works *sql.Rows
+	links *sql.Rows
+	total int
+
+	pending    *legacyLink // the next link row, not yet consumed
+	linksEnded bool
+}
+
+type legacyLink struct {
+	workID    int64
+	group     string
+	order     int64
+	fileName  sql.NullString
+	url       sql.NullString
+	sizeBytes sql.NullInt64
+}
+
+func openLegacy(ctx context.Context, filePath string) (*legacySource, error) {
+	abs, err := filepath.Abs(filePath)
+	if err != nil {
+		return nil, unreadable("the database could not be opened", err)
+	}
+	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"}).String()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, unreadable("the database could not be opened", err)
+	}
+	db.SetMaxOpenConns(2)
+	ls := &legacySource{db: db}
+	ok := false
+	defer func() {
+		if !ok {
+			ls.Close()
+		}
+	}()
+
+	var version string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM schema_meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
+		return nil, unreadable("the file is not a DLTreeDownloader database", err)
+	}
+	if version != "1" {
+		return nil, unreadable("the legacy database schema version is not supported", nil)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM works WHERE is_deleted = 0`).Scan(&ls.total); err != nil {
+		return nil, unreadable("the legacy database could not be read", err)
+	}
+	ls.works, err = db.QueryContext(ctx, `
+		SELECT id, work_code, title, tags_raw, sale_date, voice_actor_raw, note,
+		       work_type, circle_raw, archive_size_raw, mp3_size_raw, source_row_number
+		FROM works WHERE is_deleted = 0 ORDER BY id`)
+	if err != nil {
+		return nil, unreadable("the legacy database could not be read", err)
+	}
+	ls.links, err = db.QueryContext(ctx, `
+		SELECT work_id, link_group, link_order, file_name, mega_url, size_bytes
+		FROM download_links WHERE is_deleted = 0
+		ORDER BY work_id, link_group, link_order, id`)
+	if err != nil {
+		return nil, unreadable("the legacy database could not be read", err)
+	}
+	ok = true
+	return ls, nil
+}
+
+func (ls *legacySource) Total() int { return ls.total }
+
+func (ls *legacySource) Next() (sourceRow, bool, error) {
+	if !ls.works.Next() {
+		if err := ls.works.Err(); err != nil {
+			return sourceRow{}, false, unreadable("the legacy database could not be read", err)
+		}
+		return sourceRow{}, false, nil
+	}
+	var (
+		id     int64
+		code   sql.NullString
+		f      [9]sql.NullString
+		srcRow sql.NullInt64
+	)
+	if err := ls.works.Scan(&id, &code, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &srcRow); err != nil {
+		return sourceRow{}, false, unreadable("the legacy database could not be read", err)
+	}
+	row := normalizeRow(int(id), rawFields{
+		Code:        code.String,
+		Title:       f[0].String,
+		Tags:        f[1].String,
+		SaleDate:    f[2].String,
+		VoiceActors: f[3].String,
+		Note:        f[4].String,
+		WorkType:    f[5].String,
+		Circle:      f[6].String,
+		ArchiveSize: f[7].String,
+		MP3Size:     f[8].String,
+	}, false, false)
+	row.SourceRow = srcRow
+
+	links, err := ls.linksFor(id)
+	if err != nil {
+		return sourceRow{}, false, err
+	}
+	if row.Code.Valid {
+		for _, l := range links {
+			if !l.fileName.Valid || normalizeText(l.fileName.String).String == "" {
+				row.addLinkError(l, "MEGA link item is missing F file name.")
+				continue
+			}
+			if !l.url.Valid || normalizeText(l.url.String).String == "" {
+				row.addLinkError(l, "MEGA link item is missing L URL.")
+				continue
+			}
+			if !l.sizeBytes.Valid || l.sizeBytes.Int64 < 0 {
+				row.addLinkError(l, "MEGA link item S must be a non-negative integer.")
+				continue
+			}
+			row.Links.Links = append(row.Links.Links, link{
+				Group:    l.group,
+				Order:    int(l.order),
+				FileName: normalizeText(l.fileName.String).String,
+				URL:      normalizeText(l.url.String).String,
+				Size:     l.sizeBytes.Int64,
+			})
+		}
+	}
+	return row, true, nil
+}
+
+func (r *sourceRow) addLinkError(l legacyLink, msg string) {
+	r.Errors = append(r.Errors, rowError{
+		Row:      r.Row,
+		Code:     r.Code,
+		Type:     "invalid_mega_link_item",
+		Message:  msg,
+		RawValue: l.fileName.String + " " + l.url.String,
+	})
+}
+
+// linksFor consumes the link rows of workID. Links of works that are not
+// listed (deleted works) are skipped on the way.
+func (ls *legacySource) linksFor(workID int64) ([]legacyLink, error) {
+	var out []legacyLink
+	for {
+		if ls.pending == nil {
+			if ls.linksEnded {
+				return out, nil
+			}
+			if !ls.links.Next() {
+				ls.linksEnded = true
+				if err := ls.links.Err(); err != nil {
+					return nil, unreadable("the legacy database could not be read", err)
+				}
+				return out, nil
+			}
+			var l legacyLink
+			if err := ls.links.Scan(&l.workID, &l.group, &l.order, &l.fileName, &l.url, &l.sizeBytes); err != nil {
+				return nil, unreadable("the legacy database could not be read", err)
+			}
+			ls.pending = &l
+		}
+		switch {
+		case ls.pending.workID < workID:
+			ls.pending = nil
+		case ls.pending.workID == workID:
+			out = append(out, *ls.pending)
+			ls.pending = nil
+		default:
+			return out, nil
+		}
+	}
+}
+
+func (ls *legacySource) Close() error {
+	var errs []error
+	if ls.works != nil {
+		errs = append(errs, ls.works.Close())
+	}
+	if ls.links != nil {
+		errs = append(errs, ls.links.Close())
+	}
+	if ls.db != nil {
+		errs = append(errs, ls.db.Close())
+	}
+	return errors.Join(errs...)
+}

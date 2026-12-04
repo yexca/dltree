@@ -67,14 +67,18 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
   is skipped.
 - Voice actors: split the raw text on runs of two or more whitespace
   characters, then on `、`, `，`, and `,`; trim each part; drop empties; remove
-  duplicates keeping the first. The raw text is kept in `voice_actors_raw`.
+  duplicates keeping the first. The raw text is kept in `voice_actors_raw`;
+  `work_voice_actors.position` is the name's 0-based index in that order.
 - Sizes: `^([0-9]+(\.[0-9]+)?)\s*(B|KB|MB|GB|TB)$`, case-insensitive, with
   1024-based units, truncated to an integer. Non-empty text that does not match
   is an `invalid_size` error; the row still imports.
 - Dates: an Excel date serial or date-time cell becomes `YYYY-MM-DD`. Text that
   matches `YYYY-MM-DD` with an optional ` HH:MM:SS` or `THH:MM:SS(.fff)` keeps
   the date part. Read the workbook with raw cell values, so a cell's number
-  format never changes the result.
+  format never changes the result. Raw values carry no cell type, so in a
+  workbook any `销售日期` value that is digits with an optional fraction, from
+  `1` to `2958465` (9999-12-31), is a serial in the workbook's date system
+  (1900 or 1904). Legacy database text is never read as a serial.
 
 ## Workbook Input
 
@@ -94,7 +98,7 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
     `invalid_mega_link_item`; the item is skipped.
   - An empty cell means an empty link set.
 - A code that appears again later in the same file: `duplicate_work_code`; the
-  later row is skipped.
+  later row is skipped, and its other row errors are not recorded.
 - Size target: a workbook of 100,000 rows and 300,000 links imports in well
   under a minute.
 
@@ -108,7 +112,11 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
    it.
 2. In one short transaction, refuse with `ErrImportRunning` if any `imports`
    row is `running`; otherwise insert this import as `running` and commit. From
-   here on, every outcome ends the row as `completed` or `failed`.
+   here on, every outcome ends the row as `completed` or `failed`. Before that
+   transaction, `Run` also refuses at once when an import already runs on the
+   same `*store.DB` in this process, or when the read pool sees a `running`
+   row, so a second import never waits for the writer an import holds.
+   The first progress report (phase `reading`) carries the new import id.
 3. Open the source and check its headers or schema. Failure ends the import as
    `failed` with `unreadable_file` or `missing_columns`.
 4. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
@@ -127,14 +135,20 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
      (`deleted_import_id`, `deleted_at`), insert the new ones, count a link set
      change, and recompute `link_count`, `link_bytes`, `size_bytes`.
    - A change to `title`, `circle`, or `size_bytes` sets `changed_revision`.
-   - Report progress every 500 rows and check for cancellation.
+   - Report progress every 500 rows and check for cancellation. `Total` is
+     the row count a legacy database reports, or for a workbook the last row
+     of the sheet's `<dimension>` minus the header; `0` when the workbook has
+     none (files written by excelize carry only `A1`).
+   - An inserted work with a non-empty link set counts as a link set change.
 5. Full sync (on by default): the works to remove are the active ones whose
    `last_import_id` is not this import. If there are any, and
    `allow_large_removal` is off, and `removed * 100 > threshold * active_before`,
    roll back and fail with `large_removal` and the message
-   `would remove N of M works (P%)`. A source with no data rows always fails
-   with `empty_source` under full sync. Otherwise soft-delete them and set
-   `changed_revision`.
+   `would remove N of M works (P%)`, where `P` is `N * 100 / M` rounded down.
+   A source with no data rows always fails with `empty_source` under full
+   sync. Otherwise soft-delete them and set `changed_revision`. A removed
+   work's links stay active, so a later restore with the same links is not a
+   link set change. A restore clears `deleted_at`.
 6. Finish inside the same transaction: set `status = completed`, the counts,
    `index_changed` (works whose `changed_revision` is this import), and
    `finished_at`. Commit.
@@ -172,6 +186,7 @@ through the same engine, opened read-only:
   `circle_raw`, `archive_size_raw`, `mp3_size_raw`, `source_row_number` map to
   the same fields; sizes are parsed again from the raw text.
 - Links: active `download_links` of the work, ordered by `link_group`,
-  `link_order`, `id`; `mega_url` becomes `url`.
+  `link_order`, `id`; `mega_url` becomes `url`. A link with an empty file name
+  or URL, or a negative size, is an `invalid_mega_link_item` and is skipped.
 - Row numbers in errors are the legacy `works.id`.
 - Any other schema version is `unreadable_file`.
