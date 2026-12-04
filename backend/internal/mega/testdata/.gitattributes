@@ -1,0 +1,4 @@
+# MEGAcmd's output fixtures stay byte-exact: a progress bar ends in a carriage
+# return, and the next line may follow it right away (CR LF).
+*.stdout -text
+*.stderr -text
