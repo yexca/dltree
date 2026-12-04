@@ -3,7 +3,7 @@
 DLTree is a self-hosted web application that imports DL tree workbooks into
 SQLite, lets an administrator browse every work, manages a MEGAcmd login, and
 serves the read-only [Work Index API](work-index-api.md) that Kikoto reads as a
-`work_index` source.
+source of type `dltree`.
 
 It is a Go and TypeScript rewrite of DLTreeDownloader-SQLite (a Python CLI). It
 does not read or write that project's database in place. It can import one
@@ -39,7 +39,7 @@ once, through the legacy import (see [Data Model](data-model.md#legacy-import)).
 ## Architecture
 
 ```text
-browser (React SPA)        Kikoto (work_index source)
+browser (React SPA)        Kikoto (dltree source)
         |  /api/*                   |  /work-index/v1/*
         v                           v
 +--------------------- dltree serve (one Go process) ---------------------+

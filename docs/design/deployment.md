@@ -60,6 +60,11 @@ services:
   `http://dltree:7648`.
 - Another host on the LAN: publish the port on the LAN address instead of
   `127.0.0.1`, set `DLTREE_ADMIN_PASSWORD`, and create a Work Index token.
+- Behind a path prefix: Kikoto accepts a base URL such as
+  `https://host.example/dltree` (a trailing slash is dropped) and calls
+  `/dltree/work-index/v1/...`. DLTree serves only at its root, so the reverse
+  proxy must strip the prefix before forwarding. The admin UI also expects the
+  root; serve it from its own host name rather than a prefix.
 
 ## Startup
 

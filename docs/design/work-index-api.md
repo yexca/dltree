@@ -1,12 +1,15 @@
 # Work Index API v1
 
 A small read-only HTTP contract. A server that keeps a list of work codes
-implements it, and a client (Kikoto, as a `work_index` source) reads it to learn
-whether the server lists a code. DLTree is the first implementation. The
-contract names no project: nothing in it depends on DLTree.
+implements it, and a client (Kikoto, as a source of type `dltree`) reads it to
+learn whether the server lists a code. DLTree is the first implementation. The
+wire format names no project.
 
-This page is the contract plus how DLTree implements it. Kikoto's client
-behavior (mirror, badges, sync schedule) lives in Kikoto.
+The source of truth for the contract is the Work Index API reference in the
+Kikoto repository. A contract change goes there first and is reported to the
+user; this page then follows it. This page restates the contract and adds how
+DLTree implements it and what Kikoto's client is known to do
+([Kikoto Client](#kikoto-client)).
 
 ## Scope
 
@@ -32,11 +35,13 @@ obtain content; metadata beyond the display fields; writes of any kind.
 - HTTP or HTTPS, JSON bodies, UTF-8, `Content-Type: application/json`.
 - Every path is below the configured base URL: `{base}/work-index/v1/...`.
   DLTree serves it at its root, so Kikoto's base URL is DLTree's origin, such as
-  `http://dltree:7648`.
+  `http://dltree:7648`. A base URL with a path prefix works only behind a
+  reverse proxy that strips the prefix ([Deployment](deployment.md#reaching-dltree-from-kikoto)).
 - Times are RFC 3339 in UTC, such as `2026-01-01T00:00:00Z`.
 - No redirects.
-- `GET` responses carry an `ETag`, and a matching `If-None-Match` gets
-  `304 Not Modified` with no body.
+- Optional extra: `GET` responses carry an `ETag`, and a matching
+  `If-None-Match` gets `304 Not Modified` with no body. Kikoto's client does
+  not send `If-None-Match` today, so nothing depends on it.
 
 ### Authentication
 
@@ -148,7 +153,8 @@ DLTree implementation:
 { "codes": ["RJ01000001", "RJ01000003"] }
 ```
 
-At most 200 codes. Duplicates, compared without case, are answered once,
+1 to 200 codes; an empty or missing `codes` list, or more than 200, is
+`400 invalid_request`. Duplicates, compared without case, are answered once,
 under the spelling first sent.
 
 ```json
@@ -198,7 +204,32 @@ Every non-2xx response, except `304`, has this body:
 | Limit | Value |
 | --- | --- |
 | `limit` per page | 1 to 5000, default 1000 |
-| Codes per lookup | 200 |
+| Codes per lookup | 1 to 200 |
 | Request body (`lookup`) | 64 KiB |
 | Response body | DLTree keeps pages under 4 MiB; a client may refuse above 8 MiB |
 | `title`, `circle` | A client may truncate above 512 characters |
+
+## Kikoto Client
+
+What Kikoto's client does with these responses. DLTree must stay correct for
+this client; read its code before changing behavior, and never edit it from
+here.
+
+- Requests: `Accept: application/json`, an optional `Authorization: Bearer`,
+  no redirects followed, `limit=1000` on every `/entries` call, no
+  `If-None-Match`.
+- `/health`: refuses `api` other than `work-index`, `version` other than `1`,
+  a negative `revision`, and an `updatedAt` that is not RFC 3339.
+- Paging: reads at most 5,000 pages per listing; ends a listing on a `null` or
+  empty `nextCursor`; refuses a body above 8 MiB; restarts a listing on
+  `409 revision_changed` at most 3 times per sync; takes a snapshot on
+  `410 since_expired`.
+- Errors: `401` or `403` mark the source unauthorized; `429`, `503`, and any
+  status or code it does not recognize mark it unavailable. It reads only
+  `error.code`, never `message`.
+- Entries: codes kept as stored, then normalized on Kikoto's side; `title` and
+  `circle` clipped to 512 characters; a negative `sizeBytes` ignored.
+- Lookup: sends 1 to 200 codes.
+
+Kikoto's client tests run it against a fake server that covers paging, `409`,
+`410`, `401`, and `503`.

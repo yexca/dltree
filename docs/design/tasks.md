@@ -64,10 +64,17 @@ Owns: `backend/internal/workindex/**`.
 
 Implement [Work Index API](work-index-api.md) exactly: `/health`, `/entries`
 (snapshot and `since`, cursor, `409`, `410`, 4 MiB page cap), `/lookup`
-(case-insensitive, dedupe, removed works missing), Bearer auth against
-`api_tokens` and `Options.EnvToken`, ETag and `304`, `404` for unknown paths and
-methods, the shared error shape. Read the revision and the page in one read
-transaction on `db.Read`.
+(1 to 200 codes, an empty list is `400`, case-insensitive, dedupe, removed works
+missing), Bearer auth against `api_tokens` and `Options.EnvToken`, `404` for
+unknown paths and methods, the shared error shape. ETag and `304` are an
+optional extra: Kikoto does not send `If-None-Match`. Read the revision and the
+page in one read transaction on `db.Read`.
+
+The client is Kikoto's real code; read it, never edit it, and mirror its fake
+server's paging, `409`, and `410` cases in your tests: see
+[Kikoto Client](work-index-api.md#kikoto-client). The contract's source of truth
+is the Work Index API reference in the Kikoto repository; if DLTree needs a
+contract change, stop and report it instead of changing the wire format.
 
 `last_used_at` writes go through `db.Write`, which an import holds for up to a
 minute: do them off the request path (a goroutine with a 2-second timeout, at
@@ -75,8 +82,8 @@ most once a minute per token), and never fail a request because of them.
 
 Done when tests seed works and imports directly and cover every rule above,
 including a revision change between two pages, tombstones in `since`, a page
-that stops early on size, and auth with no token, a UI token, and the
-environment token. Add a test that pages a 10,000-entry snapshot with
+that stops early on size, an empty lookup, and auth with no token, a UI token,
+and the environment token. Add a test that pages a 10,000-entry snapshot with
 `limit=1000` and gets every code exactly once.
 
 ## T3 Server and Admin API
