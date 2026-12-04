@@ -1,0 +1,272 @@
+@import "tailwindcss" source(none);
+@source "./";
+@source "../index.html";
+@config "../tailwind.config.cjs";
+
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Kikoto's Anthropic preset, Original palette. */
+@layer base {
+  :root {
+    color-scheme: light;
+    --scrim: 24 20% 10%;
+    --scrim-opacity: 0.38;
+    --background: 36 38% 95%;
+    --foreground: 24 12% 17%;
+    --card: 40 33% 98%;
+    --card-foreground: 24 12% 17%;
+    --popover: 36 28% 98%;
+    --popover-foreground: 24 12% 17%;
+    --primary: 15 57% 43%;
+    --primary-foreground: 30 33% 98%;
+    --secondary: 34 24% 90%;
+    --secondary-foreground: 24 18% 23%;
+    --muted: 34 26% 92%;
+    --muted-foreground: 24 8% 43%;
+    --accent: 34 24% 86%;
+    --accent-foreground: 24 18% 21%;
+    --destructive: 0 65% 47%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 145 58% 34%;
+    --success-foreground: 145 62% 24%;
+    --success-surface: 142 48% 94%;
+    --success-border: 144 38% 72%;
+    --warning: 38 92% 38%;
+    --warning-foreground: 32 74% 25%;
+    --warning-surface: 43 82% 93%;
+    --warning-border: 39 58% 67%;
+    --info: 194 78% 38%;
+    --info-foreground: 195 75% 25%;
+    --info-surface: 192 70% 94%;
+    --info-border: 193 47% 69%;
+    --error: 3 72% 46%;
+    --error-foreground: 2 67% 33%;
+    --error-surface: 3 75% 96%;
+    --error-border: 3 53% 74%;
+    --border: 32 22% 84%;
+    --input: 30 18% 77%;
+    --ring: 15 62% 52%;
+    --radius: 0.625rem;
+    --control-radius: 0.5rem;
+    --badge-radius: 0.375rem;
+    --control-height: 2.5rem;
+    --control-height-sm: 2rem;
+    --control-icon-size: 2.5rem;
+    --control-padding-x: 1rem;
+    --control-padding-sm-x: 0.75rem;
+    --card-padding: 1rem;
+    --card-padding-tight: 0.5rem;
+    --page-padding-y: 1.25rem;
+    --motion-scale: 0.9;
+    --press-scale: 0.98;
+    --press-brightness: 0.96;
+    --icon-stroke: 1.8;
+    --font-sans: "Segoe UI", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-heading: ui-serif, Georgia, Cambria, "Times New Roman", serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --shadow-sm: 0 1px 2px hsl(24 18% 18% / 0.06);
+    --shadow-md: 0 5px 14px hsl(24 18% 18% / 0.08);
+    --shadow-lg: 0 10px 28px hsl(24 18% 18% / 0.11);
+    --shadow-xl: 0 16px 42px hsl(24 18% 18% / 0.14);
+    --shadow-2xl: 0 24px 64px hsl(24 18% 18% / 0.18);
+    --card-shadow: var(--shadow-sm);
+    --card-border-width: 1px;
+    --safe-area-top: env(safe-area-inset-top, 0px);
+    --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+    --dialog-edge: 0.75rem;
+    --dialog-max-height: calc(100dvh - 2 * var(--dialog-edge) - var(--safe-area-top) - var(--safe-area-bottom));
+  }
+
+  .dark {
+    color-scheme: dark;
+    --scrim: 0 0% 0%;
+    --scrim-opacity: 0.58;
+    --background: 24 11% 9%;
+    --foreground: 35 19% 90%;
+    --card: 24 10% 12%;
+    --card-foreground: 35 19% 90%;
+    --popover: 24 10% 15%;
+    --popover-foreground: 35 19% 90%;
+    --primary: 19 76% 70%;
+    --primary-foreground: 20 42% 12%;
+    --secondary: 24 9% 19%;
+    --secondary-foreground: 34 18% 88%;
+    --muted: 24 7% 17%;
+    --muted-foreground: 30 8% 64%;
+    --accent: 24 10% 23%;
+    --accent-foreground: 34 18% 91%;
+    --destructive: 0 62% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 145 64% 62%;
+    --success-foreground: 144 66% 82%;
+    --success-surface: 145 36% 15%;
+    --success-border: 145 40% 38%;
+    --warning: 42 92% 65%;
+    --warning-foreground: 43 88% 82%;
+    --warning-surface: 39 41% 15%;
+    --warning-border: 40 58% 38%;
+    --info: 191 80% 65%;
+    --info-foreground: 191 79% 84%;
+    --info-surface: 195 40% 16%;
+    --info-border: 193 48% 39%;
+    --error: 3 80% 68%;
+    --error-foreground: 3 85% 86%;
+    --error-surface: 3 42% 16%;
+    --error-border: 3 53% 42%;
+    --border: 24 7% 21%;
+    --input: 24 8% 28%;
+    --ring: 19 76% 70%;
+    --shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.24);
+    --shadow-md: 0 6px 16px hsl(0 0% 0% / 0.28);
+    --shadow-lg: 0 12px 32px hsl(0 0% 0% / 0.34);
+    --shadow-xl: 0 18px 46px hsl(0 0% 0% / 0.4);
+    --shadow-2xl: 0 28px 72px hsl(0 0% 0% / 0.48);
+  }
+
+  @media (max-width: 1023px) {
+    :root {
+      --control-height: 2.75rem;
+      --control-height-sm: 2.5rem;
+      --control-icon-size: 2.75rem;
+    }
+  }
+
+  @media (min-width: 640px) {
+    :root {
+      --dialog-edge: 1rem;
+    }
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    letter-spacing: 0;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-heading);
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  button:active:not(:disabled) {
+    filter: brightness(var(--press-brightness));
+  }
+}
+
+@layer components {
+  /* Wrapper for search bars that embed an unstyled input next to icons. */
+  .search-field {
+    transition:
+      border-color calc(150ms * var(--motion-scale)) ease,
+      box-shadow calc(150ms * var(--motion-scale)) ease;
+  }
+
+  .search-field:focus-within {
+    border-color: hsl(var(--ring) / 0.7);
+    box-shadow: 0 0 0 2px hsl(var(--ring) / 0.35);
+  }
+
+  /* Extends a compact control's hit area to the 44px touch floor without
+     changing its visible size. */
+  .touch-target {
+    position: relative;
+  }
+
+  @media (pointer: coarse) {
+    .touch-target::after {
+      content: "";
+      position: absolute;
+      inset-block: min(0px, calc(50% - 22px));
+      inset-inline: min(0px, calc(50% - 22px));
+    }
+  }
+}
+
+@layer utilities {
+  .animate-toast-progress {
+    animation-name: toast-progress;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+
+  .app-scroll,
+  .app-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.28) transparent;
+  }
+
+  .app-scroll:hover,
+  .app-scrollbar:hover {
+    scrollbar-color: hsl(var(--muted-foreground) / 0.42) transparent;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.theme-card-surface {
+  border-width: var(--card-border-width);
+  box-shadow: var(--card-shadow);
+}
+
+.theme-floating-surface {
+  background-color: hsl(var(--popover));
+  box-shadow: var(--shadow-xl);
+}
+
+.dialog-scrim {
+  background-color: hsl(var(--scrim) / var(--scrim-opacity));
+  backdrop-filter: blur(3px);
+}
+
+svg.lucide {
+  stroke-width: var(--icon-stroke);
+}
+
+/* iOS WebKit zooms into a focused text control whose text is smaller than
+   16px. Touch layouts give text entry controls 16px text instead. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
