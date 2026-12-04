@@ -1,14 +1,154 @@
 package main
 
-// Placeholder; the server task replaces this file.
-
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/yexca/dltree/backend/internal/auth"
+	"github.com/yexca/dltree/backend/internal/buildinfo"
+	"github.com/yexca/dltree/backend/internal/config"
+	"github.com/yexca/dltree/backend/internal/httpapi"
+	"github.com/yexca/dltree/backend/internal/importer"
+	"github.com/yexca/dltree/backend/internal/jobs"
+	"github.com/yexca/dltree/backend/internal/mega"
+	"github.com/yexca/dltree/backend/internal/store"
+	"github.com/yexca/dltree/backend/internal/workindex"
 )
 
-func runServe(_ context.Context, _ []string, _, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "dltree serve: not implemented yet")
-	return 1
+// shutdownBudget bounds a graceful stop; Docker waits 30 seconds and the spec
+// promises 20.
+const shutdownBudget = 18 * time.Second
+
+func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "usage: dltree serve (configuration comes from DLTREE_* environment variables)")
+		return 2
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(stdout, nil)))
+	if err := serve(ctx); err != nil {
+		slog.Error("server stopped", "err", err)
+		return 1
+	}
+	return 0
+}
+
+func serve(ctx context.Context) error {
+	// 1. Configuration and directories.
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.ConfigDir, 0o750); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	if err := os.MkdirAll(cfg.UploadsDir(), 0o750); err != nil {
+		return fmt.Errorf("create uploads directory: %w", err)
+	}
+	if n, err := clearDir(cfg.UploadsDir()); err != nil {
+		return fmt.Errorf("clear leftover uploads: %w", err)
+	} else if n > 0 {
+		slog.Info("deleted leftover uploads", "count", n)
+	}
+
+	// 2. Database and migrations.
+	db, err := store.Open(ctx, cfg.DBPath, cfg.DBReadConnections)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	// 3. Imports a previous process left running.
+	if n, err := importer.RecoverInterrupted(ctx, db); err != nil {
+		return fmt.Errorf("recover interrupted imports: %w", err)
+	} else if n > 0 {
+		slog.Warn("marked interrupted imports failed", "count", n)
+	}
+
+	// 4. Expired admin sessions.
+	sessions := auth.NewSessions(db, cfg.AdminPassword)
+	if _, err := sessions.DeleteExpired(ctx); err != nil {
+		return err
+	}
+
+	// 5. Listen.
+	jobManager := jobs.NewManager(jobs.DBImporter{DB: db})
+	handler := httpapi.New(httpapi.Options{
+		DB:             db,
+		Sessions:       sessions,
+		Jobs:           jobManager,
+		WorkIndex:      workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"}),
+		Mega:           mega.NewHandler(mega.NewClient(mega.Config{CommandDir: cfg.MegaCmdDir})),
+		StaticDir:      cfg.StaticDir,
+		UploadsDir:     cfg.UploadsDir(),
+		UploadMaxBytes: cfg.UploadMaxBytes,
+		CookieSecure:   cfg.SessionCookieSecure,
+		EnvIndexToken:  cfg.IndexToken != "",
+		Version:        buildinfo.Version,
+	})
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+	}
+	ln, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	slog.Info("dltree listening", "addr", ln.Addr().String(), "version", buildinfo.Version,
+		"auth_required", cfg.AuthRequired())
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	select {
+	case err := <-serveErr:
+		jobManager.Shutdown(context.Background())
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	// Graceful stop: refuse new requests, cancel the running import (it rolls
+	// back and records "canceled"), and wait within the budget.
+	slog.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
+	defer cancel()
+	jobsDone := make(chan error, 1)
+	go func() { jobsDone <- jobManager.Shutdown(shutdownCtx) }()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("http shutdown incomplete", "err", err)
+		srv.Close()
+	}
+	if err := <-jobsDone; err != nil {
+		slog.Warn("import did not stop in time", "err", err)
+	}
+	sessions.Wait()
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
+	}
+	slog.Info("stopped")
+	return nil
+}
+
+// clearDir deletes every entry in dir and returns how many it deleted.
+func clearDir(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return 0, err
+		}
+	}
+	return len(entries), nil
 }

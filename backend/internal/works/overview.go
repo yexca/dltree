@@ -1,0 +1,62 @@
+package works
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/yexca/dltree/backend/internal/store"
+)
+
+// Overview holds the catalog counts and the index revision. The handler adds
+// the last import and the Work Index access state.
+type Overview struct {
+	Works struct {
+		Active  int `json:"active"`
+		Removed int `json:"removed"`
+	} `json:"works"`
+	Links struct {
+		Active      int64 `json:"active"`
+		ActiveBytes int64 `json:"activeBytes"`
+	} `json:"links"`
+	Index IndexState `json:"index"`
+}
+
+// IndexState is the Work Index revision as the Work Index API reports it.
+type IndexState struct {
+	Revision   int64   `json:"revision"`
+	EntryCount int     `json:"entryCount"`
+	UpdatedAt  *string `json:"updatedAt"`
+}
+
+// GetOverview reads the counts in one read transaction. Links count the
+// active links of active works, from the per-work totals the sync engine
+// keeps.
+func GetOverview(ctx context.Context, db *store.DB) (Overview, error) {
+	var o Overview
+	tx, err := db.Read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return o, fmt.Errorf("works: overview: %w", err)
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(is_deleted = 0), 0),
+		COALESCE(SUM(is_deleted = 1), 0),
+		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_count END), 0),
+		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_bytes END), 0),
+		COALESCE(MAX(changed_revision), 0)
+		FROM works`).Scan(&o.Works.Active, &o.Works.Removed, &o.Links.Active, &o.Links.ActiveBytes, &o.Index.Revision)
+	if err != nil {
+		return o, fmt.Errorf("works: overview: %w", err)
+	}
+	o.Index.EntryCount = o.Works.Active
+	if o.Index.Revision > 0 {
+		var finished sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT finished_at FROM imports WHERE id = ?`, o.Index.Revision).Scan(&finished)
+		if err != nil && err != sql.ErrNoRows {
+			return o, fmt.Errorf("works: overview: %w", err)
+		}
+		o.Index.UpdatedAt = str(finished)
+	}
+	return o, nil
+}

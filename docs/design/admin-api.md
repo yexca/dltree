@@ -16,9 +16,20 @@ built against this page; change it first when a shape must change.
   Otherwise `403 forbidden`.
 - With `DLTREE_ADMIN_PASSWORD` set, every `/api/*` route except
   `GET /api/session` and `POST /api/session` needs a valid session cookie;
-  otherwise `401 unauthorized`.
+  otherwise `401 unauthorized`. The CSRF check runs first, so a mutating
+  request without the header is `403` even when signed out.
+- An unknown `/api/*` path, or a known path with another method, is
+  `404 not_found`.
 - `GET /healthz` (outside `/api`, never authenticated) returns `200 ok` once the
   database is open; Docker uses it.
+- Every response carries `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and the
+  `Content-Security-Policy` of the web UI.
+- The web UI: `GET` of a file in `DLTREE_STATIC_DIR` serves it
+  (`/assets/*` with `Cache-Control: public, max-age=31536000, immutable`,
+  others `no-cache`); any other `GET` outside `/api/`, `/work-index/v1/`, and
+  `/healthz` serves `index.html` (`no-cache`), except a missing `/assets/*`
+  file, which is `404` so a stale hashed asset never turns into HTML.
 
 Common error codes: `invalid_request` (400), `unauthorized` (401),
 `forbidden` (403), `not_found` (404), `import_running` (409),
@@ -33,11 +44,19 @@ Common error codes: `invalid_request` (400), `unauthorized` (401),
 { "authRequired": true, "authenticated": false, "version": "0.1.0" }
 ```
 
+With no password configured, `authenticated` is always `true`.
+
 ### `POST /api/session`
 
 Body `{ "password": "..." }`. `204` with `Set-Cookie: dltree_session=...`;
 `401 unauthorized` on a wrong password; `429 rate_limited` after 5 failures a
-minute from one address. When no password is configured: `204`, no cookie.
+minute from one address (the connection's address; forwarded headers are not
+trusted), even for the right password. A successful sign-in clears the
+address's failures. When no password is configured: `204`, no cookie.
+
+The cookie lasts 30 days. A request more than an hour after the session was
+last seen extends it, and the response sends the cookie again with the new
+`Max-Age`.
 
 ### `DELETE /api/session`
 
@@ -57,8 +76,10 @@ minute from one address. When no password is configured: `204`, no cookie.
 }
 ```
 
-`lastImport` is an [ImportSummary](#importsummary) or `null`. `links` counts
-active links of active works.
+`lastImport` is the newest [ImportSummary](#importsummary) of any status
+(a running one included), or `null`. `links` counts active links of active
+works. `workIndex.tokenRequired` is true when a token exists or `envToken` is
+true.
 
 ## Works
 
@@ -75,7 +96,11 @@ active links of active works.
 | `order` | `asc`, `desc` | `asc` (`desc` for `updated`) |
 | `page`, `pageSize` | see conventions | |
 
-Ties break by `code`. `NULL` sorts last in both orders.
+Ties break by `code` ascending, in both orders. `NULL` sorts last in both
+orders. `q` matching is case-insensitive for ASCII letters only (SQLite
+`LIKE`); `%` and `_` in `q` match themselves. A page past the end returns no
+items with the real `total`. Unknown `status`, `sort`, or `order` values, and
+out-of-range `page`/`pageSize`, are `400 invalid_request`.
 
 ```json
 {
@@ -103,7 +128,7 @@ Ties break by `code`. `NULL` sorts last in both orders.
 ### `GET /api/works/types`
 
 `status` as above. `{ "items": [ { "value": "Voice", "count": 6789 } ] }`,
-ordered by count descending; works without a type are left out.
+ordered by count descending, then by value; works without a type are left out.
 
 ### `GET /api/works/{code}`
 
@@ -154,10 +179,18 @@ memory):
 | `fullSync` | `true` (default) or `false`. |
 | `allowLargeRemoval` | `false` (default) or `true`. |
 
-`202` with `{ "job": Job }`. Errors: `409 import_running`, `413
-payload_too_large` (above `DLTREE_UPLOAD_MAX_MB`), `415 unsupported_file`,
-`400 invalid_request`. The upload file is deleted when its job ends. Only the
-base name of the uploaded file is kept, as `sourceName`.
+`fullSync` and `allowLargeRemoval` take `true`/`false` (also `1`/`0`); other
+fields are ignored.
+
+`202` with `{ "job": Job }`. Errors: `409 import_running` (a job is active or
+an `imports` row is `running`, for example a CLI import; checked before the
+body is read), `413 payload_too_large` (above `DLTREE_UPLOAD_MAX_MB`; a
+`Content-Length` above the limit is refused before reading),
+`415 unsupported_file`, `400 invalid_request` (not multipart, no `file`, a bad
+option value), `503 unavailable` while the server shuts down. A refused upload
+is deleted at once; an accepted one when its job ends. Only the base name of
+the uploaded file is kept, as `sourceName` (either `/` or `\` separates;
+an empty name becomes `upload`).
 
 ### `GET /api/imports`
 
@@ -202,7 +235,9 @@ or `failed`; `errorCode` as in [Sync Engine](data-model.md#sync-engine).
 
 ### `GET /api/imports/{id}/errors`
 
-Paged, in row order. Optional `type` filters by `errorType`.
+Paged, in row order (errors without a row number last). Optional `type`
+filters by `errorType`; `types` always counts every error of the import.
+`404` when the import does not exist.
 
 ```json
 {
@@ -246,13 +281,17 @@ finished.
 
 `status`: `queued`, `running`, `completed`, `failed`. `progress.phase`:
 `reading`, `applying`, `removing`, `finishing`; `total` may be `null`.
-`importId` is `null` until the import row exists. `error` is
+`importId` is `null` until the import row exists (it comes from the first
+progress report). `progress` is `null` until the first report. `error` is
 `{ "code", "message" }` or `null`; a failed import job carries the import's
-`errorCode` and `message`.
+`errorCode` and `message`. A job whose import never started (nothing
+recorded) fails with `import_running` (a CLI import took the slot) or
+`internal`.
 
 ### `GET /api/jobs`
 
-`?active=true` keeps queued and running jobs. `{ "items": [Job] }`, newest
+`?active=true` (or `1`) keeps queued and running jobs; another value that is
+not a boolean is `400`. `{ "items": [Job] }`, newest
 first.
 
 ### `GET /api/jobs/{id}`
@@ -324,7 +363,8 @@ Returns MegaStatus. `503 mega_unavailable`, `504 mega_timeout` as above.
 ### `PUT /api/settings`
 
 Same body; returns the stored settings. `largeRemovalThresholdPercent` must be
-1 to 100.
+an integer from 1 to 100; anything else, a missing `import`, or an unknown
+field is `400 invalid_request`.
 
 ## Work Index Tokens
 
@@ -339,10 +379,10 @@ Same body; returns the stored settings. `largeRemovalThresholdPercent` must be
 
 ### `POST /api/tokens`
 
-Body `{ "name": "Kikoto" }` (1 to 64 characters). `201` with
-`{ "token": "dlt_...", "item": { ... } }`. The token is shown only in this
-response.
+Body `{ "name": "Kikoto" }` (1 to 64 characters after trimming spaces).
+`201` with `{ "token": "dlt_...", "item": { ... } }`. The token is shown only
+in this response. `items` in the list are oldest first.
 
 ### `DELETE /api/tokens/{id}`
 
-`204`, or `404`.
+`204`, or `404`. Revoking deletes the row; the token stops working at once.

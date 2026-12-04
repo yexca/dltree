@@ -1,0 +1,330 @@
+package httpapi
+
+import (
+	"errors"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/yexca/dltree/backend/internal/auth"
+	"github.com/yexca/dltree/backend/internal/httpx"
+	"github.com/yexca/dltree/backend/internal/jobs"
+	"github.com/yexca/dltree/backend/internal/works"
+)
+
+const maxJSONBody = 64 << 10
+
+// paging reads page and pageSize.
+func paging(r *http.Request) (page, pageSize int, err error) {
+	page, pageSize = 1, 50
+	q := r.URL.Query()
+	if v := q.Get("page"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > math.MaxInt32 {
+			return 0, 0, httpx.BadRequest("page must be a positive integer.")
+		}
+		page = n
+	}
+	if v := q.Get("pageSize"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			return 0, 0, httpx.BadRequest("pageSize must be between 1 and 200.")
+		}
+		pageSize = n
+	}
+	return page, pageSize, nil
+}
+
+// pathID parses a positive integer path value; anything else is a 404.
+func pathID(r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return id, err == nil && id > 0
+}
+
+// --- Session ---
+
+func (s *server) getSession(w http.ResponseWriter, r *http.Request) {
+	authenticated := true
+	if s.Sessions.Required() {
+		ok, err := s.checkSession(w, r)
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		authenticated = ok
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"authRequired":  s.Sessions.Required(),
+		"authenticated": authenticated,
+		"version":       s.Version,
+	})
+}
+
+func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
+	if !s.Sessions.Required() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	addr := clientAddr(r)
+	if ok, retry := s.Throttle.Allow(addr); !ok {
+		e := httpx.NewError(http.StatusTooManyRequests, "rate_limited", "Too many failed sign-in attempts. Try again in a minute.")
+		e.RetryAfter = max(1, int(math.Ceil(retry.Seconds())))
+		httpx.WriteError(w, r, e)
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if !s.Sessions.CheckPassword(body.Password) {
+		s.Throttle.Fail(addr)
+		httpx.WriteError(w, r, httpx.NewError(http.StatusUnauthorized, "unauthorized", "Wrong password."))
+		return
+	}
+	s.Throttle.Reset(addr)
+	id, expires, err := s.Sessions.Create(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	s.setSessionCookie(w, id, expires)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(auth.CookieName); err == nil {
+		if err := s.Sessions.Delete(r.Context(), c.Value); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	s.clearSessionCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Overview ---
+
+type workIndexState struct {
+	TokenRequired bool `json:"tokenRequired"`
+	TokenCount    int  `json:"tokenCount"`
+	EnvToken      bool `json:"envToken"`
+}
+
+type overviewResponse struct {
+	works.Overview
+	LastImport *works.ImportSummary `json:"lastImport"`
+	WorkIndex  workIndexState       `json:"workIndex"`
+}
+
+func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	o, err := works.GetOverview(ctx, s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	last, err := works.LastImport(ctx, s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	n, err := auth.CountAPITokens(ctx, s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, overviewResponse{
+		Overview:   o,
+		LastImport: last,
+		WorkIndex:  workIndexState{TokenRequired: n > 0 || s.EnvIndexToken, TokenCount: n, EnvToken: s.EnvIndexToken},
+	})
+}
+
+// --- Works ---
+
+func (s *server) listWorks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	status, ok := works.ParseStatus(q.Get("status"))
+	if !ok {
+		httpx.WriteError(w, r, httpx.BadRequest("status must be active, removed, or all."))
+		return
+	}
+	sort := q.Get("sort")
+	if sort == "" {
+		sort = "code"
+	}
+	if !works.ValidSort(sort) {
+		httpx.WriteError(w, r, httpx.BadRequest("sort must be code, title, circle, saleDate, size, or updated."))
+		return
+	}
+	desc := sort == "updated"
+	switch q.Get("order") {
+	case "":
+	case "asc":
+		desc = false
+	case "desc":
+		desc = true
+	default:
+		httpx.WriteError(w, r, httpx.BadRequest("order must be asc or desc."))
+		return
+	}
+	page, pageSize, err := paging(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	res, err := works.List(r.Context(), s.DB, works.ListParams{
+		Query:      q.Get("q"),
+		Status:     status,
+		Type:       q.Get("type"),
+		Circle:     q.Get("circle"),
+		VoiceActor: q.Get("voiceActor"),
+		Sort:       sort,
+		Desc:       desc,
+		Page:       page,
+		PageSize:   pageSize,
+	})
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+func (s *server) listWorkTypes(w http.ResponseWriter, r *http.Request) {
+	status, ok := works.ParseStatus(r.URL.Query().Get("status"))
+	if !ok {
+		httpx.WriteError(w, r, httpx.BadRequest("status must be active, removed, or all."))
+		return
+	}
+	items, err := works.Types(r.Context(), s.DB, status)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *server) getWork(w http.ResponseWriter, r *http.Request) {
+	d, err := works.Get(r.Context(), s.DB, r.PathValue("code"))
+	if errors.Is(err, works.ErrNotFound) {
+		httpx.WriteError(w, r, httpx.NotFound("No work has this code."))
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+}
+
+// --- Jobs ---
+
+func (s *server) listJobs(w http.ResponseWriter, r *http.Request) {
+	active := false
+	if v := r.URL.Query().Get("active"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			httpx.WriteError(w, r, httpx.BadRequest("active must be true or false."))
+			return
+		}
+		active = b
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": s.Jobs.List(active)})
+}
+
+func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
+	j, ok := s.Jobs.Get(r.PathValue("id"))
+	if !ok {
+		httpx.WriteError(w, r, httpx.NotFound("No job has this id."))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, j)
+}
+
+// --- Settings ---
+
+type settingsBody struct {
+	Import *jobs.ImportSettings `json:"import"`
+}
+
+func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
+	st, err := jobs.LoadImportSettings(r.Context(), s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, settingsBody{Import: &st})
+}
+
+func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var body settingsBody
+	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if body.Import == nil || !jobs.ValidThreshold(body.Import.LargeRemovalThresholdPercent) {
+		httpx.WriteError(w, r, httpx.BadRequest("largeRemovalThresholdPercent must be between 1 and 100."))
+		return
+	}
+	if err := jobs.SaveImportSettings(r.Context(), s.DB, *body.Import); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	s.getSettings(w, r)
+}
+
+// --- Work Index tokens ---
+
+func (s *server) listTokens(w http.ResponseWriter, r *http.Request) {
+	items, err := auth.ListAPITokens(r.Context(), s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "envToken": s.EnvIndexToken})
+}
+
+func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 64 || !utf8.ValidString(name) {
+		httpx.WriteError(w, r, httpx.BadRequest("name must be 1 to 64 characters."))
+		return
+	}
+	token, item, err := auth.CreateAPIToken(r.Context(), s.DB, name)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "item": item})
+}
+
+func (s *server) deleteToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		httpx.WriteError(w, r, httpx.NotFound("No token has this id."))
+		return
+	}
+	found, err := auth.RevokeAPIToken(r.Context(), s.DB, id)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if !found {
+		httpx.WriteError(w, r, httpx.NotFound("No token has this id."))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

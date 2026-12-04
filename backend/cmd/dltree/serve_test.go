@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return addr
+}
+
+func TestServeStartsAndStops(t *testing.T) {
+	dir := t.TempDir()
+	addr := freeAddr(t)
+	cacheDir := filepath.Join(dir, "cache")
+	os.MkdirAll(filepath.Join(cacheDir, "uploads"), 0o750)
+	leftover := filepath.Join(cacheDir, "uploads", "upload-123")
+	os.WriteFile(leftover, []byte("PK\x03\x04"), 0o600)
+
+	t.Setenv("DLTREE_HTTP_ADDR", addr)
+	t.Setenv("DLTREE_CONFIG_DIR", filepath.Join(dir, "config"))
+	t.Setenv("DLTREE_CACHE_DIR", cacheDir)
+	t.Setenv("DLTREE_STATIC_DIR", "")
+	t.Setenv("DLTREE_ADMIN_PASSWORD", "example-password")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- runServe(ctx, nil, &stdout, &stderr) }()
+
+	base := "http://" + addr
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := http.Get(base + "/healthz")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("server never became healthy: %v\n%s", err, stdout.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatal("leftover upload not deleted at startup")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config", "dltree.db")); err != nil {
+		t.Fatalf("database not created: %v", err)
+	}
+	resp, err := http.Get(base + "/api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"authRequired":true`) {
+		t.Fatalf("session = %s", body)
+	}
+	resp, err = http.Get(base + "/api/overview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("overview without a session = %d", resp.StatusCode)
+	}
+
+	start := time.Now()
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit code %d\n%s%s", code, stdout.String(), stderr.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve did not stop within 20 seconds")
+	}
+	t.Logf("stopped in %v", time.Since(start).Round(time.Millisecond))
+	if strings.Contains(stdout.String(), "example-password") {
+		t.Fatal("log leaks the admin password")
+	}
+}
+
+func TestServeRejectsArguments(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := runServe(context.Background(), []string{"--port", "1"}, &out, &errOut); code != 2 {
+		t.Fatalf("exit code = %d", code)
+	}
+}
