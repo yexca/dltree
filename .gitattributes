@@ -1,0 +1,3 @@
+# Keep LF everywhere, also in Windows checkouts: gofmt, prettier, the fake
+# MEGAcmd scripts, and the byte-exact test fixtures all expect it.
+* text=auto eol=lf

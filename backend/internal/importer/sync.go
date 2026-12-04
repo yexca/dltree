@@ -77,7 +77,11 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 			if err := ctx.Err(); err != nil {
 				return Stats{}, err
 			}
-			r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: done, Total: max(total, done)})
+			p := Progress{ImportID: r.id, Phase: PhaseApplying, Done: done}
+			if total > 0 { // an unknown total stays 0 until the rows run out
+				p.Total = max(total, done)
+			}
+			r.progress(p)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -112,6 +116,7 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 	if err := tx.Commit(); err != nil {
 		return Stats{}, fmt.Errorf("commit: %w", err)
 	}
+	r.stampFinished(ctx)
 	return *st, nil
 }
 

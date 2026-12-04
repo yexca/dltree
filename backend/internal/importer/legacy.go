@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strings"
 )
 
 // legacySource reads a DLTreeDownloader-SQLite database (schema version 1)
@@ -35,7 +36,13 @@ func openLegacy(ctx context.Context, filePath string) (*legacySource, error) {
 	if err != nil {
 		return nil, unreadable("the database could not be opened", err)
 	}
-	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"}).String()
+	uriPath := filepath.ToSlash(abs)
+	if !strings.HasPrefix(uriPath, "/") {
+		// A Windows path (C:/...) needs a leading slash, or the URI reads
+		// the drive as its authority: file:///C:/...
+		uriPath = "/" + uriPath
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, unreadable("the database could not be opened", err)

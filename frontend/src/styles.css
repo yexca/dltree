@@ -162,6 +162,8 @@
   h1,
   h2 {
     font-family: var(--font-heading);
+    /* Georgia's default old-style figures make 0 look like o in codes. */
+    font-variant-numeric: lining-nums;
   }
 
   button:not(:disabled) {

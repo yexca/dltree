@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -25,9 +26,14 @@ type fake struct {
 
 // newFake copies the fake commands (all, or only those named) into a
 // temporary command directory. Tests that use it cannot run in parallel:
-// the fake reads its settings from the environment.
+// the fake reads its settings from the environment. The fakes are shell
+// scripts, so the tests that use them are skipped on Windows and run on
+// Linux and macOS.
 func newFake(t *testing.T, commands ...string) *fake {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake MEGAcmd commands are shell scripts")
+	}
 	fixtures, err := filepath.Abs("testdata")
 	if err != nil {
 		t.Fatal(err)

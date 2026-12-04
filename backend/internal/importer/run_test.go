@@ -609,6 +609,26 @@ func TestVoiceActorsRewrittenOnlyOnChange(t *testing.T) {
 	}
 }
 
+func TestProgressUnknownTotal(t *testing.T) {
+	db := openTestDB(t)
+	path := writeLargeWorkbook(t, 1200) // excelize writes no usable <dimension>
+
+	type report struct{ Done, Total int }
+	var applying []report
+	res, err := Run(context.Background(), db, path, fullSync(), func(p Progress) {
+		if p.Phase == PhaseApplying {
+			applying = append(applying, report{p.Done, p.Total})
+		}
+	})
+	if err != nil || res.Status != "completed" {
+		t.Fatalf("run: %v %+v", err, res)
+	}
+	want := []report{{0, 0}, {500, 0}, {1000, 0}, {1200, 1200}}
+	if !reflect.DeepEqual(applying, want) {
+		t.Fatalf("applying reports = %v, want %v", applying, want)
+	}
+}
+
 func TestProgressAndCancel(t *testing.T) {
 	db := openTestDB(t)
 	path := writeLargeWorkbook(t, 1200)

@@ -65,7 +65,9 @@ docker-build-multiarch:
 # Starts the image on a free local port with temporary (tmpfs) config, cache,
 # and MEGAcmd directories, waits for Docker's health check, checks /healthz,
 # GET /api/session, and the Work Index health endpoint (without and with a
-# token), then removes the container.
+# token), then removes the container. MSYS2_ARG_CONV_EXCL keeps Git Bash on
+# Windows from rewriting the container paths into Windows paths; other shells
+# ignore it.
 SMOKE_TOKEN := smoke-test-token
 smoke: docker-build
 	@set -euo pipefail; \
@@ -78,7 +80,7 @@ smoke: docker-build
 		rm -f "$$body"; \
 	}; \
 	trap cleanup EXIT; \
-	cid="$$(docker run -d -p 127.0.0.1::7648 -e DLTREE_INDEX_TOKEN=$(SMOKE_TOKEN) \
+	cid="$$(MSYS2_ARG_CONV_EXCL='/config;/cache;/root' docker run -d -p 127.0.0.1::7648 -e DLTREE_INDEX_TOKEN=$(SMOKE_TOKEN) \
 		--tmpfs /config --tmpfs /cache --tmpfs /root/.megaCmd $(DOCKER_IMAGE))"; \
 	echo "smoke: container $${cid:0:12} started"; \
 	for i in $$(seq 60); do \

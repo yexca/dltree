@@ -139,6 +139,8 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
      the row count a legacy database reports, or for a workbook the last row
      of the sheet's `<dimension>` minus the header; `0` when the workbook has
      none (files written by excelize carry only `A1`).
+     An unknown `Total` stays `0` until the last report of the phase, which
+     carries the final row count as both `Done` and `Total`.
    - An inserted work with a non-empty link set counts as a link set change.
 5. Full sync (on by default): the works to remove are the active ones whose
    `last_import_id` is not this import. If there are any, and
@@ -151,7 +153,9 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
    link set change. A restore clears `deleted_at`.
 6. Finish inside the same transaction: set `status = completed`, the counts,
    `index_changed` (works whose `changed_revision` is this import), and
-   `finished_at`. Commit.
+   `finished_at`. Commit. The commit of a large import takes seconds (it
+   writes the transaction to the WAL and checkpoints it), so `finished_at` is
+   set again right after it, best effort.
 7. Any error after step 2: roll back, then set `status = failed`, `error_code`,
    `message`, `finished_at`, with counts left at zero.
 
@@ -172,7 +176,8 @@ characters.
   when the revision is `0`.
 
 Because an import commits its works and its own `finished_at` in one
-transaction, a reader never sees a revision without its time. Import ids only
+transaction, a reader never sees a revision without its time. Right after the
+commit that time moves forward once, to the end of the commit. Import ids only
 grow (`AUTOINCREMENT`), so the revision never decreases and is never reused. An
 import that changes no index-visible field leaves the revision where it was.
 

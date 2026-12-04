@@ -112,6 +112,11 @@ services:
   gives access to the MEGA account without the password. Protect it like a
   credential.
 - `./cache` holds uploads while they import.
+- On Docker Desktop for Windows, a bind mount from a Windows folder is far
+  slower than a named volume: a 100,000-row import takes about 15 seconds on a
+  named volume and over two minutes on the bind mount. There, use named volumes
+  for `/config`, `/root/.megaCmd`, and `/cache` (copy files in and out with
+  `docker cp`), or keep the project inside the WSL 2 file system.
 - v2 adds `./downloads:/downloads`.
 - `.env.example` lists the variables above with comments.
 

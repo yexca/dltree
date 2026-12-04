@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -128,8 +129,21 @@ func TestCSRFGuard(t *testing.T) {
 	expectStatus(t, ts.do(http.MethodGet, "/api/mega/status", nil), http.StatusOK)
 }
 
+// staticTempDir is t.TempDir with a best-effort removal: the server keeps
+// the static root open for its lifetime, and Windows cannot delete a
+// directory while a handle to it is open.
+func staticTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dltree-static-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func TestStaticSPA(t *testing.T) {
-	dir := t.TempDir()
+	dir := staticTempDir(t)
 	os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>DLTree</title>"), 0o644)
 	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
 	os.WriteFile(filepath.Join(dir, "assets", "app-abc123.js"), []byte("console.log(1)"), 0o644)
@@ -137,7 +151,11 @@ func TestStaticSPA(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	os.WriteFile(outside, []byte("secret"), 0o644)
 	if err := os.Symlink(outside, filepath.Join(dir, "escape.txt")); err != nil {
-		t.Fatal(err)
+		// Windows allows symlinks only with Developer Mode or admin rights.
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		t.Logf("symlink case not covered: %v", err)
 	}
 
 	ts := newServer(t, func(o *httpapi.Options) { o.StaticDir = dir })

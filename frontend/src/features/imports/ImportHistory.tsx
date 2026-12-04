@@ -16,10 +16,11 @@ import { ImportStatusBadge, useImportLabels } from "./labels";
 
 const pageSize = 20;
 
+// The fixed-width columns appear only once the file name keeps about 13rem.
 const col = {
   started: "hidden @md:table-cell",
-  duration: "hidden @2xl:table-cell",
-  counts: "hidden @xl:table-cell",
+  duration: "hidden @4xl:table-cell",
+  counts: "hidden @3xl:table-cell",
 };
 
 export function ImportHistory({ refreshKey }: { refreshKey: number }) {

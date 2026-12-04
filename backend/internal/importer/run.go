@@ -238,6 +238,19 @@ func (r *importRun) open(ctx context.Context) (source, error) {
 	return openWorkbook(r.path)
 }
 
+// stampFinished sets finished_at again once the import has committed. The
+// commit of a large import takes seconds (it writes the whole transaction to
+// the WAL and checkpoints it), so the stamp written inside the transaction is
+// early by that much. Best effort: if this write fails, that stamp stays.
+func (r *importRun) stampFinished(ctx context.Context) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := r.db.Write.ExecContext(wctx,
+		`UPDATE imports SET finished_at = ? WHERE id = ?`, store.Now(), r.id); err != nil {
+		slog.Warn("record import finish time", "import_id", r.id, "err", err)
+	}
+}
+
 // fail records the import as failed. The transaction is already rolled back.
 func (r *importRun) fail(ctx context.Context, err error) Result {
 	code, msg := codeInternal, "the import failed because of an internal error"
