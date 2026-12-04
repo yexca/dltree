@@ -10,6 +10,9 @@ import { Link } from "@/app/router";
 import { PageColumn, PageHeader } from "@/components/page";
 import { Spinner } from "@/components/ui/spinner";
 import { ToastProvider } from "@/components/ui/toast";
+import { QueueProvider } from "@/features/downloads/queue";
+import { DownloadDetailPage } from "@/pages/DownloadDetailPage";
+import { DownloadsPage } from "@/pages/DownloadsPage";
 import { ImportDetailPage } from "@/pages/ImportDetailPage";
 import { ImportsPage } from "@/pages/ImportsPage";
 import { MegaPage } from "@/pages/MegaPage";
@@ -59,9 +62,11 @@ function Routes() {
   if (route.name === "signIn") return null;
   return (
     <ActiveJobProvider>
-      <Shell>
-        <RoutePage route={route} />
-      </Shell>
+      <QueueProvider>
+        <Shell>
+          <RoutePage route={route} />
+        </Shell>
+      </QueueProvider>
     </ActiveJobProvider>
   );
 }
@@ -76,6 +81,10 @@ function RoutePage({ route }: { route: Route }) {
       return <ImportsPage />;
     case "importDetail":
       return <ImportDetailPage key={route.id} id={route.id} />;
+    case "downloads":
+      return <DownloadsPage />;
+    case "downloadDetail":
+      return <DownloadDetailPage key={route.id} id={route.id} />;
     case "mega":
       return <MegaPage />;
     case "settings":

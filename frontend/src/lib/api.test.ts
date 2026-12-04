@@ -20,6 +20,7 @@ describe("apiErrorFromResponse", () => {
     expect(apiErrorFromResponse(413, "").code).toBe("payload_too_large");
     expect(apiErrorFromResponse(404, '{"error":"nope"}').code).toBe("not_found");
     expect(apiErrorFromResponse(418, "").code).toBe("bad_response");
+    expect(apiErrorFromResponse(507, "").code).toBe("insufficient_storage");
   });
 
   it("reads Retry-After in seconds or as a date", () => {
@@ -54,6 +55,33 @@ describe("describeError", () => {
     expect(describeError(new ApiError(0, "large_removal", "would remove 120 of 280 works (43%)"))).toEqual({
       kind: "message",
       text: "would remove 120 of 280 works (43%)",
+    });
+  });
+
+  it("shows the sizes of a refused download request and why downloads are unavailable", () => {
+    const storage = apiErrorFromResponse(
+      507,
+      JSON.stringify({
+        error: {
+          code: "insufficient_storage",
+          message: "Not enough free space: 20.0 GB free, 5.0 GB pending, 40.0 GB requested, 10.0 GB kept free.",
+        },
+      }),
+    );
+    expect(describeError(storage)).toEqual({
+      kind: "message",
+      text: "Not enough free space: 20.0 GB free, 5.0 GB pending, 40.0 GB requested, 10.0 GB kept free.",
+    });
+    const unavailable = apiErrorFromResponse(
+      503,
+      JSON.stringify({
+        error: { code: "downloads_unavailable", message: "The downloads directory cannot be written." },
+      }),
+    );
+    expect(describeError(unavailable)).toEqual({ kind: "message", text: "The downloads directory cannot be written." });
+    expect(describeError(new ApiError(507, "insufficient_storage", ""))).toEqual({
+      kind: "key",
+      key: "errors.insufficient_storage",
     });
   });
 

@@ -40,6 +40,8 @@ export type Route =
   | { name: "works" }
   | { name: "imports" }
   | { name: "importDetail"; id: number }
+  | { name: "downloads" }
+  | { name: "downloadDetail"; id: number }
   | { name: "mega" }
   | { name: "settings" }
   | { name: "signIn" }
@@ -54,6 +56,8 @@ export function matchRoute(pathname: string): Route {
       return { name: "works" };
     case "/imports":
       return { name: "imports" };
+    case "/downloads":
+      return { name: "downloads" };
     case "/mega":
       return { name: "mega" };
     case "/settings":
@@ -63,6 +67,8 @@ export function matchRoute(pathname: string): Route {
   }
   const detail = /^\/imports\/(\d+)$/.exec(path);
   if (detail) return { name: "importDetail", id: Number(detail[1]) };
+  const download = /^\/downloads\/(\d+)$/.exec(path);
+  if (download) return { name: "downloadDetail", id: Number(download[1]) };
   return { name: "notFound" };
 }
 

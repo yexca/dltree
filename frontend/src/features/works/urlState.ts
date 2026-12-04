@@ -1,10 +1,11 @@
-import type { SortOrder, WorkListQuery, WorkSort, WorkStatus } from "@/lib/api";
+import type { SortOrder, WorkDownloadFilter, WorkListQuery, WorkSort, WorkStatus } from "@/lib/api";
 
 // The Works list state lives in the URL query so Back, reload, and shared
 // links restore the view. Defaults are left out of the URL.
 
 export const workSorts: readonly WorkSort[] = ["code", "title", "circle", "saleDate", "size", "updated"];
 export const workStatuses: readonly WorkStatus[] = ["active", "removed", "all"];
+export const downloadFilters: readonly WorkDownloadFilter[] = ["none", "partial", "complete", "active"];
 export const pageSizes = [25, 50, 100] as const;
 export type PageSize = (typeof pageSizes)[number];
 
@@ -14,6 +15,7 @@ export type WorksState = {
   type: string | null;
   circle: string | null;
   voiceActor: string | null;
+  download: WorkDownloadFilter | null;
   sort: WorkSort;
   order: SortOrder;
   page: number;
@@ -33,6 +35,7 @@ export const defaultWorksState: WorksState = {
   type: null,
   circle: null,
   voiceActor: null,
+  download: null,
   sort: "code",
   order: "asc",
   page: 1,
@@ -66,6 +69,7 @@ export function parseWorksQuery(search: string): WorksState {
     type: text(params, "type"),
     circle: text(params, "circle"),
     voiceActor: text(params, "voiceActor"),
+    download: oneOf(params.get("download"), downloadFilters) ?? null,
     sort,
     order,
     page: Number.isSafeInteger(page) ? page : 1,
@@ -82,6 +86,7 @@ export function serializeWorksQuery(state: WorksState): string {
   if (state.type) params.set("type", state.type);
   if (state.circle) params.set("circle", state.circle);
   if (state.voiceActor) params.set("voiceActor", state.voiceActor);
+  if (state.download) params.set("download", state.download);
   if (state.sort !== defaultWorksState.sort) params.set("sort", state.sort);
   if (state.order !== defaultOrder(state.sort)) params.set("order", state.order);
   if (state.page > 1) params.set("page", String(state.page));
@@ -92,7 +97,7 @@ export function serializeWorksQuery(state: WorksState): string {
 }
 
 /** Fields whose change shows a different list, so the pager returns to page 1. */
-const listFields = ["q", "status", "type", "circle", "voiceActor", "sort", "order", "pageSize"] as const;
+const listFields = ["q", "status", "type", "circle", "voiceActor", "download", "sort", "order", "pageSize"] as const;
 
 /**
  * Applies a change. A change to any list field resets the page to 1 unless
@@ -117,6 +122,7 @@ export function worksApiQuery(state: WorksState): WorkListQuery {
   if (state.type) query.type = state.type;
   if (state.circle) query.circle = state.circle;
   if (state.voiceActor) query.voiceActor = state.voiceActor;
+  if (state.download) query.download = state.download;
   if (state.sort !== "code") query.sort = state.sort;
   if (state.order !== defaultOrder(state.sort)) query.order = state.order;
   return query;

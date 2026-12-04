@@ -18,7 +18,7 @@ describe("parseWorksQuery", () => {
 
   it("reads every field", () => {
     const state = parseWorksQuery(
-      "?q=Example+title&status=removed&type=Voice&circle=Example%20circle&voiceActor=Example+VA+1&sort=size&order=desc&page=3&pageSize=100&work=RJ01000001",
+      "?q=Example+title&status=removed&type=Voice&circle=Example%20circle&voiceActor=Example+VA+1&download=partial&sort=size&order=desc&page=3&pageSize=100&work=RJ01000001",
     );
     expect(state).toEqual({
       q: "Example title",
@@ -26,6 +26,7 @@ describe("parseWorksQuery", () => {
       type: "Voice",
       circle: "Example circle",
       voiceActor: "Example VA 1",
+      download: "partial",
       sort: "size",
       order: "desc",
       page: 3,
@@ -35,8 +36,9 @@ describe("parseWorksQuery", () => {
   });
 
   it("falls back to defaults for invalid values", () => {
-    const state = parseWorksQuery("?status=gone&sort=random&order=up&page=-2&pageSize=33&type=%20%20");
+    const state = parseWorksQuery("?status=gone&sort=random&order=up&page=-2&pageSize=33&type=%20%20&download=some");
     expect(state.status).toBe("active");
+    expect(state.download).toBeNull();
     expect(state.sort).toBe("code");
     expect(state.order).toBe("asc");
     expect(state.page).toBe(1);
@@ -87,6 +89,7 @@ describe("serializeWorksQuery", () => {
         type: "Voice",
         circle: "Example circle",
         voiceActor: "Example VA 2",
+        download: "active",
         sort: "saleDate",
         order: "desc",
         page: 7,
@@ -108,6 +111,7 @@ describe("updateWorksState", () => {
     expect(updateWorksState(onPage4, { q: "Example" }).page).toBe(1);
     expect(updateWorksState(onPage4, { status: "all" }).page).toBe(1);
     expect(updateWorksState(onPage4, { pageSize: 100 }).page).toBe(1);
+    expect(updateWorksState(onPage4, { download: "none" }).page).toBe(1);
   });
 
   it("keeps the page when only the drawer changes", () => {
@@ -132,6 +136,11 @@ describe("worksApiQuery", () => {
     expect(
       worksApiQuery({ ...defaultWorksState, q: " Example ", status: "removed", sort: "updated", order: "desc" }),
     ).toEqual({ page: 1, pageSize: 50, q: "Example", status: "removed", sort: "updated" });
+    expect(worksApiQuery({ ...defaultWorksState, download: "complete" })).toEqual({
+      page: 1,
+      pageSize: 50,
+      download: "complete",
+    });
   });
 });
 

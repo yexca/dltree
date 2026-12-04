@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Download, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,9 +12,23 @@ import { hasOpenLayer } from "@/components/ui/layer";
 import { NativeSelect } from "@/components/ui/input";
 import { Segmented, filterChipClassName } from "@/components/ui/segmented";
 import { Sheet } from "@/components/ui/sheet";
+import { useToast } from "@/components/ui/toast";
+import { useQueue } from "@/features/downloads/queue";
+import { RequestDialog } from "@/features/downloads/RequestDialog";
 import { Pager } from "@/features/works/Pager";
 import { FOCUS_SEARCH_EVENT, takeSearchFocusRequest } from "@/features/works/searchFocus";
 import {
+  emptySelection,
+  refreshRows,
+  removeCodes,
+  selectionLimit,
+  togglePage,
+  toggleWork,
+  type Selection,
+  type SelectionChange,
+} from "@/features/works/selection";
+import {
+  downloadFilters,
   pageSizes,
   parseWorksQuery,
   serializeWorksQuery,
@@ -26,7 +40,7 @@ import {
 } from "@/features/works/urlState";
 import { WorkDrawer } from "@/features/works/WorkDrawer";
 import { WorksTable } from "@/features/works/WorksTable";
-import { api, type WorkSort, type WorkStatus } from "@/lib/api";
+import { api, type WorkDownloadFilter, type WorkSort, type WorkStatus } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { useDebounced, useMediaQuery, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
@@ -78,6 +92,24 @@ export function WorksPage() {
   const apiQuery = worksApiQuery(state);
   const list = useQuery(`works:${JSON.stringify(apiQuery)}`, (signal) => api.works(apiQuery, signal));
   const total = list.data?.total;
+  const pageItems = list.data?.items;
+
+  // The selection lives here, in memory, across pages and filters.
+  const toast = useToast();
+  const queue = useQueue();
+  const [selection, setSelection] = useState<Selection>(emptySelection);
+  const [requesting, setRequesting] = useState(false);
+  useEffect(() => {
+    if (pageItems) setSelection((current) => refreshRows(current, pageItems));
+  }, [pageItems]);
+  const applySelection = (change: SelectionChange) => {
+    setSelection(change.selection);
+    if (change.capped) toast.warning(t("works.select.cap", { count: selectionLimit }));
+  };
+  const afterRequest = () => {
+    list.reload();
+    queue.refresh();
+  };
 
   // A page past the end (after a filter shrank the list) moves to the last page.
   useEffect(() => {
@@ -112,7 +144,13 @@ export function WorksPage() {
   const onSort = (sort: WorkSort) =>
     sort === state.sort ? update({ order: state.order === "asc" ? "desc" : "asc" }) : update({ sort });
 
-  const hasFilters = Boolean(state.q.trim() || state.type || state.circle || state.voiceActor);
+  const hasFilters = Boolean(state.q.trim() || state.type || state.circle || state.voiceActor || state.download);
+  const downloadLabels: Record<WorkDownloadFilter, string> = {
+    none: t("works.downloadFilter.none"),
+    partial: t("works.downloadFilter.partial"),
+    complete: t("works.downloadFilter.complete"),
+    active: t("works.downloadFilter.active"),
+  };
   const typeOptions = types.data?.items ?? [];
   const typeMissing = state.type !== null && !typeOptions.some((item) => item.value === state.type);
 
@@ -124,6 +162,7 @@ export function WorksPage() {
       onFilter={(change) =>
         update({ circle: change.circle ?? state.circle, voiceActor: change.voiceActor ?? state.voiceActor })
       }
+      onRequested={afterRequest}
     />
   ) : null;
 
@@ -193,6 +232,21 @@ export function WorksPage() {
                 </option>
               ))}
             </NativeSelect>
+            <NativeSelect
+              aria-label={t("works.downloadFilter.label")}
+              value={state.download ?? ""}
+              onChange={(event) => update({ download: (event.target.value || null) as WorkDownloadFilter | null })}
+              className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+            >
+              <option value="">{t("works.downloadFilter.any")}</option>
+              {downloadFilters.map((filter) => (
+                <option key={filter} value={filter}>
+                  {downloadLabels[filter]}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">
               <NativeSelect
                 aria-label={t("works.sort.label")}
@@ -255,6 +309,25 @@ export function WorksPage() {
           </div>
         ) : null}
 
+        {selection.size > 0 ? (
+          <div
+            role="region"
+            aria-label={t("works.select.label")}
+            className="sticky top-16 z-20 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-card px-3 py-2 shadow-sm lg:top-2"
+          >
+            <span className="text-sm font-medium tabular">
+              {t("works.select.count", { count: selection.size, formatted: formatNumber(selection.size, lng) })}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setSelection(emptySelection)}>
+              {t("works.select.clear")}
+            </Button>
+            <Button size="sm" className="ml-auto" onClick={() => setRequesting(true)}>
+              <Download />
+              {t("works.select.download")}
+            </Button>
+          </div>
+        ) : null}
+
         <div className="mt-4">
           {list.error && !list.loading ? (
             <ErrorCard error={list.error} onRetry={list.reload} />
@@ -271,7 +344,7 @@ export function WorksPage() {
                           onClick={() => {
                             setText("");
                             pushed.current = "";
-                            update({ q: "", type: null, circle: null, voiceActor: null });
+                            update({ q: "", type: null, circle: null, voiceActor: null, download: null });
                           }}
                         >
                           {t("works.clearFilters")}
@@ -289,8 +362,11 @@ export function WorksPage() {
                     sort={state.sort}
                     order={state.order}
                     selected={state.work}
+                    selection={selection}
                     onSort={onSort}
                     onSelect={selectWork}
+                    onToggle={(item) => applySelection(toggleWork(selection, item))}
+                    onTogglePage={() => applySelection(togglePage(selection, pageItems ?? []))}
                   />
                 )}
               </Card>
@@ -328,6 +404,21 @@ export function WorksPage() {
           {drawer}
         </Sheet>
       )}
+      {requesting ? (
+        <RequestDialog
+          works={[...selection.values()]}
+          onClose={() => setRequesting(false)}
+          onRequested={(result) => {
+            setSelection((current) =>
+              removeCodes(
+                current,
+                result.downloads.map((download) => download.workCode),
+              ),
+            );
+            afterRequest();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

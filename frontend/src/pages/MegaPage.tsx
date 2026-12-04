@@ -13,6 +13,7 @@ import { Input, otherCredentialFieldProps } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useQueue } from "@/features/downloads/queue";
 import { MegaStatusBadge, missingCommands } from "@/features/mega";
 import { ProgressBar } from "@/features/imports/ProgressBar";
 import { api, ApiError, type MegaStatus } from "@/lib/api";
@@ -281,6 +282,8 @@ function SignOutButton({ onSignedOut }: { onSignedOut: (status: MegaStatus) => v
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const queue = useQueue();
+  const running = queue.status?.running ?? 0;
 
   const signOut = async () => {
     setPending(true);
@@ -289,6 +292,7 @@ function SignOutButton({ onSignedOut }: { onSignedOut: (status: MegaStatus) => v
       const status = await api.megaLogout();
       setConfirming(false);
       toast.success(t("mega.signOutDone"));
+      queue.refresh();
       onSignedOut(status);
     } catch (caught) {
       setError(caught);
@@ -299,7 +303,14 @@ function SignOutButton({ onSignedOut }: { onSignedOut: (status: MegaStatus) => v
 
   return (
     <div>
-      <Button variant="outline-destructive" size="sm" onClick={() => setConfirming(true)}>
+      <Button
+        variant="outline-destructive"
+        size="sm"
+        onClick={() => {
+          queue.refresh();
+          setConfirming(true);
+        }}
+      >
         {t("mega.signOut")}
       </Button>
       {confirming ? (
@@ -307,6 +318,7 @@ function SignOutButton({ onSignedOut }: { onSignedOut: (status: MegaStatus) => v
           <DialogHeader title={t("mega.signOutConfirmTitle")} />
           <DialogBody className="space-y-3 text-sm">
             <p>{t("mega.signOutConfirmBody")}</p>
+            {running > 0 ? <Notice tone="warning">{t("mega.signOutRunning", { count: running })}</Notice> : null}
             {error ? <Notice tone="error">{errorText(error)}</Notice> : null}
           </DialogBody>
           <DialogFooter>

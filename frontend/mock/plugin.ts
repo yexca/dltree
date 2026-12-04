@@ -9,25 +9,47 @@
 //   unless large removal is allowed.
 // - MEGA: signed out; user@example.com / example; the account needs a 2FA
 //   code; any six digits except 000000 pass. The password "wrong" fails.
+// - Downloads: a queue runs from the start; see mock/downloads.ts for which
+//   items fail, the quota pause, the 507 limit, and MOCK_DOWNLOADS=unavailable.
+//   Queue writes answer 409 import_running while the startup import runs.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 
-import type { WorkListItem } from "../src/lib/api.ts";
-import { advanceJobs, createState, publicImport, publicJob, signedOutMega, startJob, type MockState } from "./data.ts";
+import type { DownloadSettings, WorkDetail, WorkListItem } from "../src/lib/api.ts";
+import {
+  advanceJobs,
+  createState,
+  downloadedLinkCount,
+  publicImport,
+  publicJob,
+  signedOutMega,
+  startJob,
+  type MockState,
+  type MockWork,
+} from "./data.ts";
+import {
+  activeItemFor,
+  advanceQueue,
+  cancelDownload,
+  exampleWork,
+  findDownload,
+  findWorkByCode,
+  listDownloads,
+  MockHttpError as HttpError,
+  pauseForSignOut,
+  publicDownload,
+  queueStatus,
+  renderFolder,
+  requestDownloads,
+  retryDownload,
+  setPaused,
+  summary,
+  templateProblem,
+  workDownloadActive,
+} from "./downloads.ts";
 
 type Request = IncomingMessage & { url: string; method: string };
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly headers: Record<string, string> = {},
-  ) {
-    super(message);
-  }
-}
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -104,7 +126,7 @@ function cookieSession(req: Request): string | null {
   return match ? match[1] : null;
 }
 
-function listItem(work: MockState["works"][number]): WorkListItem {
+function listItem(state: MockState, work: MockWork): WorkListItem {
   return {
     code: work.code,
     title: work.title,
@@ -115,9 +137,49 @@ function listItem(work: MockState["works"][number]): WorkListItem {
     sizeBytes: work.sizeBytes,
     linkCount: work.linkCount,
     linkBytes: work.linkBytes,
+    downloadedLinkCount: downloadedLinkCount(work),
+    downloadActive: workDownloadActive(state.queue, work.code),
     deleted: work.deleted,
     updatedAt: work.updatedAt,
   };
+}
+
+function workDetail(state: MockState, work: MockWork): WorkDetail {
+  return {
+    ...work,
+    downloadedLinkCount: downloadedLinkCount(work),
+    links: work.links.map((link) => ({ ...link, activeDownload: activeItemFor(state.queue, link.id) })),
+  };
+}
+
+const downloadFilters = ["none", "partial", "complete", "active"];
+
+function downloadState(state: MockState, work: MockWork) {
+  const done = downloadedLinkCount(work);
+  return {
+    none: work.links.length > 0 && done === 0,
+    partial: done > 0 && done < work.links.length,
+    complete: work.links.length > 0 && done === work.links.length,
+    active: workDownloadActive(state.queue, work.code),
+  };
+}
+
+function downloadSettings(value: unknown): DownloadSettings {
+  const section = value as Record<string, unknown> | null;
+  if (!section || typeof section !== "object" || Array.isArray(section))
+    throw new HttpError(400, "invalid_request", "download must be an object.");
+  const keys = Object.keys(section).sort().join(",");
+  if (keys !== "concurrency,folderTemplate,minFreeMB")
+    throw new HttpError(400, "invalid_request", "download must carry concurrency, folderTemplate, and minFreeMB.");
+  const { concurrency, folderTemplate, minFreeMB } = section;
+  if (typeof concurrency !== "number" || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8)
+    throw new HttpError(400, "invalid_request", "concurrency must be 1 to 8.");
+  if (typeof minFreeMB !== "number" || !Number.isInteger(minFreeMB) || minFreeMB < 0 || minFreeMB > 1_048_576)
+    throw new HttpError(400, "invalid_request", "minFreeMB must be 0 to 1048576.");
+  if (typeof folderTemplate !== "string") throw new HttpError(400, "invalid_request", "folderTemplate must be text.");
+  const problem = templateProblem(folderTemplate);
+  if (problem) throw new HttpError(400, "invalid_request", problem);
+  return { concurrency, folderTemplate, minFreeMB };
 }
 
 function compareNullable<T>(a: T | null, b: T | null, compare: (x: T, y: T) => number, desc: boolean) {
@@ -143,6 +205,8 @@ function worksQuery(state: MockState, params: URLSearchParams) {
   const type = params.get("type");
   const circle = params.get("circle");
   const voiceActor = params.get("voiceActor");
+  const download = params.get("download");
+  if (download && !downloadFilters.includes(download)) throw new HttpError(400, "invalid_request", "Unknown download.");
   let works = state.works.filter((work) =>
     status === "all" ? true : status === "removed" ? work.deleted : !work.deleted,
   );
@@ -153,6 +217,8 @@ function worksQuery(state: MockState, params: URLSearchParams) {
   if (type) works = works.filter((work) => work.workType === type);
   if (circle) works = works.filter((work) => work.circle === circle);
   if (voiceActor) works = works.filter((work) => work.voiceActors.includes(voiceActor));
+  if (download)
+    works = works.filter((work) => downloadState(state, work)[download as keyof ReturnType<typeof downloadState>]);
   works = [...works].sort((a, b) => {
     let result = 0;
     if (sort === "code") result = desc ? text(b.code, a.code) : text(a.code, b.code);
@@ -163,7 +229,11 @@ function worksQuery(state: MockState, params: URLSearchParams) {
     if (sort === "updated") result = desc ? text(b.updatedAt, a.updatedAt) : text(a.updatedAt, b.updatedAt);
     return result || text(a.code, b.code);
   });
-  return pageOf(works.map(listItem), page, pageSize);
+  return pageOf(
+    works.map((work) => listItem(state, work)),
+    page,
+    pageSize,
+  );
 }
 
 function csvCell(value: string | number | null) {
@@ -177,6 +247,7 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
   const method = req.method;
   const params = url.searchParams;
   advanceJobs(state);
+  advanceQueue(state);
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && req.headers["x-dltree-request"] !== "1") {
     throw new HttpError(403, "forbidden", "Missing X-DLTree-Request header.");
@@ -223,6 +294,7 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
       links: {
         active: active.reduce((sum, work) => sum + work.links.length, 0),
         activeBytes: active.reduce((sum, work) => sum + work.linkBytes, 0),
+        downloaded: active.reduce((sum, work) => sum + downloadedLinkCount(work), 0),
       },
       index: { revision: state.revision, entryCount: active.length, updatedAt: state.revisionAt },
       lastImport: latest ? publicImport(latest) : null,
@@ -231,6 +303,9 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
         tokenCount: state.tokens.length,
         envToken: state.envToken,
       },
+      downloads: (({ running, queued, paused, pauseReason }) => ({ running, queued, paused, pauseReason }))(
+        queueStatus(state),
+      ),
     });
   }
 
@@ -259,7 +334,7 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
       state.works.find((item) => item.code === code) ??
       state.works.find((item) => item.code.toLowerCase() === code.toLowerCase());
     if (!work) throw new HttpError(404, "not_found", "No work has this code.");
-    return send(res, 200, work);
+    return send(res, 200, workDetail(state, work));
   }
 
   if (path === "/api/imports" && method === "GET") {
@@ -358,6 +433,7 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
 
   if (path === "/api/mega/logout" && method === "POST") {
     await sleep(1200);
+    pauseForSignOut(state);
     state.mega = signedOutMega();
     return send(res, 200, state.mega);
   }
@@ -366,12 +442,21 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
     if (method === "GET") return send(res, 200, state.settings);
     if (method === "PUT") {
       const body = await readJson(req);
-      const percent = (body.import as { largeRemovalThresholdPercent?: unknown } | undefined)
-        ?.largeRemovalThresholdPercent;
-      if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 1 || percent > 100) {
-        throw new HttpError(400, "invalid_request", "largeRemovalThresholdPercent must be 1 to 100.");
+      const unknown = Object.keys(body).filter((key) => key !== "import" && key !== "download");
+      if (unknown.length || Object.keys(body).length === 0)
+        throw new HttpError(400, "invalid_request", "Send import, download, or both.");
+      const next = { ...state.settings };
+      if (body.import !== undefined) {
+        const percent = (body.import as { largeRemovalThresholdPercent?: unknown } | null)
+          ?.largeRemovalThresholdPercent;
+        if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 1 || percent > 100) {
+          throw new HttpError(400, "invalid_request", "largeRemovalThresholdPercent must be 1 to 100.");
+        }
+        next.import = { largeRemovalThresholdPercent: percent };
       }
-      state.settings = { import: { largeRemovalThresholdPercent: percent } };
+      if (body.download !== undefined) next.download = downloadSettings(body.download);
+      await sleep(300);
+      state.settings = next;
       return send(res, 200, state.settings);
     }
   }
@@ -395,6 +480,51 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
       state.tokens.push(item);
       return send(res, 201, { token: `dlt_${secret}`, item });
     }
+  }
+
+  if (path === "/api/downloads/queue") {
+    if (method === "GET") return send(res, 200, queueStatus(state));
+    if (method === "PUT") {
+      const body = await readJson(req);
+      if (typeof body.paused !== "boolean")
+        throw new HttpError(400, "invalid_request", "paused must be true or false.");
+      setPaused(state, body.paused);
+      return send(res, 200, queueStatus(state));
+    }
+  }
+
+  if (path === "/api/downloads/folder-preview" && method === "GET") {
+    await sleep(120);
+    const template = params.get("template") ?? state.settings.download.folderTemplate;
+    const problem = templateProblem(template);
+    if (problem) throw new HttpError(400, "invalid_request", problem);
+    const code = params.get("code");
+    const work = (code ? findWorkByCode(state, code) : undefined) ?? exampleWork;
+    return send(res, 200, { folder: renderFolder(template, work) });
+  }
+
+  if (path === "/api/downloads") {
+    if (method === "GET") {
+      const { page, pageSize } = paging(params);
+      const view = params.get("view") ?? "active";
+      if (view !== "active" && view !== "history") throw new HttpError(400, "invalid_request", "Unknown view.");
+      await sleep(150);
+      return send(res, 200, pageOf(listDownloads(state, view, params.get("work")).map(summary), page, pageSize));
+    }
+    if (method === "POST") {
+      const body = await readJson(req);
+      await sleep(350);
+      return send(res, 202, requestDownloads(state, body));
+    }
+  }
+
+  const downloadMatch = /^\/api\/downloads\/([^/]+)(?:\/(cancel|retry))?$/.exec(path);
+  if (downloadMatch) {
+    const id = /^\d+$/.test(downloadMatch[1]) ? Number(downloadMatch[1]) : -1;
+    const action = downloadMatch[2];
+    if (!action && method === "GET") return send(res, 200, publicDownload(findDownload(state, id)));
+    if (action === "cancel" && method === "POST") return send(res, 200, publicDownload(cancelDownload(state, id)));
+    if (action === "retry" && method === "POST") return send(res, 200, publicDownload(retryDownload(state, id)));
   }
 
   const tokenMatch = /^\/api\/tokens\/(\d+)$/.exec(path);
