@@ -1,0 +1,23 @@
+# Build output
+/bin/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/coverage/
+/backend/coverage.out
+
+# Runtime data: never commit databases, workbooks, MEGA sessions, or uploads
+/.dev/
+/config/
+/cache/
+/downloads/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+*.xlsx
+.env
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

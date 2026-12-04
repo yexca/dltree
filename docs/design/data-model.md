@@ -1,0 +1,177 @@
+# DLTree: Data Model and Import
+
+The schema is [`backend/migrations/0001_init.sql`](../../backend/migrations/0001_init.sql).
+This page gives the rules the columns follow. Times are RFC 3339 UTC text.
+Booleans are `0`/`1` integers.
+
+## Tables
+
+| Table | Holds |
+| --- | --- |
+| `imports` | One row per import attempt, its options, status, and counts. Its `id` is also the index revision an import creates. |
+| `import_errors` | Row-level problems an import found. Deleted with their import. |
+| `works` | One row per work code ever imported. Soft-deleted when a full-sync import no longer lists it. |
+| `voice_actors`, `work_voice_actors` | Voice actor names split from `works.voice_actors_raw`, in source order. |
+| `download_links` | MEGA links per work. A changed link set soft-deletes the old rows and inserts new ones, so history stays. |
+| `api_tokens` | Work Index tokens created in the UI, stored as hashes. |
+| `admin_sessions` | Admin UI sessions, stored as hashes. |
+| `settings` | Administrator settings as key/value text. |
+| `schema_migrations` | Created by the migration runner; applied migration versions. |
+
+### `works`
+
+| Column | Rule |
+| --- | --- |
+| `code` | The `RJcode` cell, trimmed, case kept. Unique as stored. Lookups that must ignore case use `code = ? COLLATE NOCASE` (index `works_code_nocase`). No pattern check: `RJ`, `VJ`, `BJ`, `d_` and others are all valid. |
+| `title`, `circle`, `voice_actors_raw`, `tags_raw`, `work_type`, `note` | Normalized text (below). `circle` is the whole `社团` cell; it is never split. |
+| `sale_date` | `YYYY-MM-DD` when the cell is a date or a date-time; otherwise the trimmed text, with an `invalid_sale_date_format` row error. |
+| `archive_size_raw/_bytes`, `mp3_size_raw/_bytes` | Raw text and parsed bytes (below). Bytes are `NULL` when the text does not parse. |
+| `link_count`, `link_bytes` | Count and byte sum of the work's active links. Kept in step by the sync engine. |
+| `size_bytes` | Display size: the first value above zero of `archive_size_bytes`, `mp3_size_bytes`, `link_bytes`; else `NULL`. The Work Index API serves it as `sizeBytes`. |
+| `source_row` | Row number in the last source that listed the work. Not a change. |
+| `is_deleted`, `deleted_at` | Set when a full-sync import does not list the work. Cleared when a later import lists it again. |
+| `first_import_id`, `last_import_id` | First import that listed the work, and the last one. |
+| `changed_revision` | Id of the import that last changed an index-visible field (`code` on insert, `title`, `circle`, `size_bytes`) or flipped `is_deleted`. |
+| `created_at`, `updated_at` | Insert time, and the last time any stored field or the link set changed. |
+
+### `download_links`
+
+All active links of one work share one `set_hash`. `link_group` is the JSON root
+key (`C` in every observed workbook) and `link_order` is the item's index in
+that group's array, counting skipped invalid items. Only active rows
+(`is_deleted = 0`) count toward `works.link_count` and are shown in the UI.
+
+`set_hash` is the lowercase hex SHA-256 of the link set in document order,
+each link written as `group \x1f order \x1f file_name \x1f url \x1f size_bytes \x1e`
+(decimal numbers, no spaces). An empty set hashes the empty string.
+
+### `api_tokens`
+
+A token is `dlt_` followed by 43 base64url characters (32 random bytes).
+`token_hash` is the lowercase hex SHA-256 of the whole token, and `token_hint`
+is its last four characters. `internal/tokens` owns this format.
+
+### `settings`
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `import.large_removal_threshold_percent` | integer 1 to 100 | `10` |
+
+## Normalization
+
+These rules carry over from DLTreeDownloader-SQLite unchanged.
+
+- Text: convert to string, trim. An empty string or `null` in any case becomes
+  `NULL`.
+- Work code: normalized text; `NULL` is a `missing_work_code` error and the row
+  is skipped.
+- Voice actors: split the raw text on runs of two or more whitespace
+  characters, then on `、`, `，`, and `,`; trim each part; drop empties; remove
+  duplicates keeping the first. The raw text is kept in `voice_actors_raw`.
+- Sizes: `^([0-9]+(\.[0-9]+)?)\s*(B|KB|MB|GB|TB)$`, case-insensitive, with
+  1024-based units, truncated to an integer. Non-empty text that does not match
+  is an `invalid_size` error; the row still imports.
+- Dates: an Excel date serial or date-time cell becomes `YYYY-MM-DD`. Text that
+  matches `YYYY-MM-DD` with an optional ` HH:MM:SS` or `THH:MM:SS(.fff)` keeps
+  the date part. Read the workbook with raw cell values, so a cell's number
+  format never changes the result.
+
+## Workbook Input
+
+- The first worksheet; row 1 is the header. Headers match by trimmed name, in
+  any order. Required: `RJcode`, `标签`, `MEGA链接`, `销售日期`, `声优`, `标题`,
+  `备注`, `类型`, `社团`, `档案大小`, `MP3大小`. A missing one fails the import with
+  `missing_columns`. Extra columns are ignored.
+- Rows whose cells are all empty are skipped and not counted.
+- `MEGA链接` is JSON: an object whose keys are link groups, each an array of
+  `{"F": file name, "L": URL, "S": size}`. `S` is a non-negative integer or a
+  string of digits. Read groups in document order (a streaming decoder, not a
+  Go map). Errors:
+  - Not JSON, or not an object: `invalid_mega_json`. The work's existing links
+    stay as they are.
+  - A group that is not an array: `invalid_mega_group`; the group is skipped.
+  - An item that is not an object or lacks a valid `F`, `L`, or `S`:
+    `invalid_mega_link_item`; the item is skipped.
+  - An empty cell means an empty link set.
+- A code that appears again later in the same file: `duplicate_work_code`; the
+  later row is skipped.
+- Size target: a workbook of 100,000 rows and 300,000 links imports in well
+  under a minute.
+
+## Sync Engine
+
+`importer.Run` drives every import, from the web UI or the CLI.
+
+1. Sniff the file: a ZIP (`PK\x03\x04`) is a workbook, `SQLite format 3\x00` is
+   a legacy database; anything else returns `ErrUnsupportedFile` and records
+   nothing (the upload handler sniffs first and answers `415`). Hash and size
+   it.
+2. In one short transaction, refuse with `ErrImportRunning` if any `imports`
+   row is `running`; otherwise insert this import as `running` and commit. From
+   here on, every outcome ends the row as `completed` or `failed`.
+3. Open the source and check its headers or schema. Failure ends the import as
+   `failed` with `unreadable_file` or `missing_columns`.
+4. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
+   active works first (`active_before`). For each source row:
+   - Parse and normalize; write row errors to `import_errors` (at most 50,000
+     per import; later errors are only counted).
+   - New code: insert, with `first_import_id`, `last_import_id`, and
+     `changed_revision` set to this import. Bucket: inserted.
+   - Known code: always set `last_import_id` and `source_row`. If
+     `is_deleted = 1`, clear it and set `changed_revision`. Bucket: restored.
+     Otherwise, if any stored field or the link set changed, bucket updated;
+     else unchanged. Each work lands in exactly one bucket.
+   - Voice actor rows are rewritten only when `voice_actors_raw` changed.
+   - Links: unless the JSON root was invalid, compare `set_hash` with the
+     active set. On a difference, soft-delete the active rows
+     (`deleted_import_id`, `deleted_at`), insert the new ones, count a link set
+     change, and recompute `link_count`, `link_bytes`, `size_bytes`.
+   - A change to `title`, `circle`, or `size_bytes` sets `changed_revision`.
+   - Report progress every 500 rows and check for cancellation.
+5. Full sync (on by default): the works to remove are the active ones whose
+   `last_import_id` is not this import. If there are any, and
+   `allow_large_removal` is off, and `removed * 100 > threshold * active_before`,
+   roll back and fail with `large_removal` and the message
+   `would remove N of M works (P%)`. A source with no data rows always fails
+   with `empty_source` under full sync. Otherwise soft-delete them and set
+   `changed_revision`.
+6. Finish inside the same transaction: set `status = completed`, the counts,
+   `index_changed` (works whose `changed_revision` is this import), and
+   `finished_at`. Commit.
+7. Any error after step 2: roll back, then set `status = failed`, `error_code`,
+   `message`, `finished_at`, with counts left at zero.
+
+Error codes on `imports.error_code`: `unreadable_file`, `missing_columns`,
+`empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`. When `serve` starts, it marks every `running` row `failed` with
+`interrupted`.
+
+Row error types: `missing_work_code`, `duplicate_work_code`,
+`invalid_sale_date_format`, `invalid_size`, `invalid_mega_json`,
+`invalid_mega_group`, `invalid_mega_link_item`. `raw_value` is cut to 2,000
+characters.
+
+## Index Revision
+
+- Current revision: `COALESCE(MAX(changed_revision), 0)` over `works`.
+- `entryCount`: active works.
+- `updatedAt`: `finished_at` of the import whose id is the revision; `null`
+  when the revision is `0`.
+
+Because an import commits its works and its own `finished_at` in one
+transaction, a reader never sees a revision without its time. Import ids only
+grow (`AUTOINCREMENT`), so the revision never decreases and is never reused. An
+import that changes no index-visible field leaves the revision where it was.
+
+## Legacy Import
+
+A DLTreeDownloader-SQLite database (`schema_meta.schema_version = '1'`) imports
+through the same engine, opened read-only:
+
+- Works: `works` rows with `is_deleted = 0`, ordered by `id`. `work_code`,
+  `title`, `tags_raw`, `sale_date`, `voice_actor_raw`, `note`, `work_type`,
+  `circle_raw`, `archive_size_raw`, `mp3_size_raw`, `source_row_number` map to
+  the same fields; sizes are parsed again from the raw text.
+- Links: active `download_links` of the work, ordered by `link_group`,
+  `link_order`, `id`; `mega_url` becomes `url`.
+- Row numbers in errors are the legacy `works.id`.
+- Any other schema version is `unreadable_file`.
