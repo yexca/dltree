@@ -44,10 +44,32 @@ func LoadImportSettings(ctx context.Context, db *store.DB) (ImportSettings, erro
 
 // SaveImportSettings stores s. The caller validates it.
 func SaveImportSettings(ctx context.Context, db *store.DB, s ImportSettings) error {
-	_, err := db.Write.ExecContext(ctx, `INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		ThresholdKey, strconv.Itoa(s.LargeRemovalThresholdPercent), store.Now())
+	return SaveSettings(ctx, db, s.Rows())
+}
+
+// Rows returns the import settings as stored key/value pairs.
+func (s ImportSettings) Rows() map[string]string {
+	return map[string]string{ThresholdKey: strconv.Itoa(s.LargeRemovalThresholdPercent)}
+}
+
+// SaveSettings stores settings rows (key -> value) in one transaction, so a
+// PUT /api/settings that names several sections stores all or nothing. The
+// caller validates the values.
+func SaveSettings(ctx context.Context, db *store.DB, rows map[string]string) error {
+	tx, err := db.Write.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("jobs: save settings: %w", err)
+	}
+	defer tx.Rollback()
+	now := store.Now()
+	for k, v := range rows {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			k, v, now); err != nil {
+			return fmt.Errorf("jobs: save settings: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("jobs: save settings: %w", err)
 	}
 	return nil

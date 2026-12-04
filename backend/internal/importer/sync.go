@@ -34,6 +34,8 @@ type syncer struct {
 	insertWork, updateWork, touchWork   *sql.Stmt
 	insertError                         *sql.Stmt
 	deleteLinks, insertLink             *sql.Stmt
+	insertLinkCarry, countDownloaded    *sql.Stmt
+	markLegacyDownloads                 *sql.Stmt
 	clearActors, insertActor, linkActor *sql.Stmt
 	stmts                               []*sql.Stmt
 }
@@ -152,6 +154,15 @@ func (s *syncer) prepare() error {
 			WHERE work_id = ? AND is_deleted = 0`},
 		{&s.insertLink, `INSERT INTO download_links(work_id, link_group, link_order, file_name, url,
 			size_bytes, set_hash, first_import_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`},
+		// A changed link set: each new row takes downloaded_at from the newest
+		// row of the work with the same URL, active or not.
+		{&s.insertLinkCarry, `INSERT INTO download_links(work_id, link_group, link_order, file_name, url,
+			size_bytes, set_hash, first_import_id, created_at, downloaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+			(SELECT p.downloaded_at FROM download_links p WHERE p.work_id = ?1 AND p.url = ?5 ORDER BY p.id DESC LIMIT 1))`},
+		{&s.countDownloaded, `UPDATE works SET downloaded_link_count = (SELECT COUNT(*) FROM download_links
+			WHERE work_id = ?1 AND is_deleted = 0 AND downloaded_at IS NOT NULL) WHERE id = ?1`},
+		{&s.markLegacyDownloads, `UPDATE download_links SET downloaded_at = ?
+			WHERE work_id = ? AND is_deleted = 0 AND downloaded_at IS NULL`},
 		{&s.clearActors, `DELETE FROM work_voice_actors WHERE work_id = ?`},
 		{&s.insertActor, `INSERT INTO voice_actors(name) VALUES (?)`},
 		{&s.linkActor, `INSERT INTO work_voice_actors(work_id, voice_actor_id, position) VALUES (?, ?, ?)`},
@@ -303,10 +314,13 @@ func (s *syncer) insertRow(code string, row sourceRow) error {
 		return err
 	}
 	if len(links) > 0 {
-		if err := s.writeLinks(id, links, linkSetHash(links)); err != nil {
+		if err := s.writeLinks(id, links, linkSetHash(links), false); err != nil {
 			return err
 		}
 		s.stats.LinkSetsChanged++
+	}
+	if err := s.markLegacy(id, row.DownloadedAt); err != nil {
+		return err
 	}
 	s.stats.Inserted++
 	return nil
@@ -322,8 +336,11 @@ func (s *syncer) updateRow(w *storedWork, row sourceRow) error {
 			if _, err := s.deleteLinks.ExecContext(s.ctx, s.id, s.now, w.id); err != nil {
 				return fmt.Errorf("delete links: %w", err)
 			}
-			if err := s.writeLinks(w.id, row.Links.Links, hash); err != nil {
+			if err := s.writeLinks(w.id, row.Links.Links, hash, true); err != nil {
 				return err
+			}
+			if _, err := s.countDownloaded.ExecContext(s.ctx, w.id); err != nil {
+				return fmt.Errorf("count downloaded links: %w", err)
 			}
 			count, sum = linkTotals(row.Links.Links)
 			s.stats.LinkSetsChanged++
@@ -349,6 +366,10 @@ func (s *syncer) updateRow(w *storedWork, row sourceRow) error {
 		if err := s.writeActors(w.id, f.VoiceActorsRaw, true); err != nil {
 			return err
 		}
+	}
+
+	if err := s.markLegacy(w.id, row.DownloadedAt); err != nil {
+		return err
 	}
 
 	switch {
@@ -388,9 +409,15 @@ func (s *syncer) writeActors(workID int64, raw sql.NullString, clear bool) error
 	return nil
 }
 
-func (s *syncer) writeLinks(workID int64, links []link, hash string) error {
+// writeLinks inserts a link set. carry copies downloaded_at from the work's
+// earlier rows with the same URL.
+func (s *syncer) writeLinks(workID int64, links []link, hash string, carry bool) error {
+	stmt := s.insertLink
+	if carry {
+		stmt = s.insertLinkCarry
+	}
 	for _, l := range links {
-		if _, err := s.insertLink.ExecContext(s.ctx, workID, l.Group, l.Order, l.FileName, l.URL,
+		if _, err := stmt.ExecContext(s.ctx, workID, l.Group, l.Order, l.FileName, l.URL,
 			l.Size, hash, s.id, s.now); err != nil {
 			return fmt.Errorf("insert link: %w", err)
 		}
@@ -443,4 +470,24 @@ func displaySize(archive, mp3 sql.NullInt64, linkBytes int64) sql.NullInt64 {
 		return sql.NullInt64{Int64: linkBytes, Valid: true}
 	}
 	return sql.NullInt64{}
+}
+
+// markLegacy applies a legacy database's completed download of the whole
+// work: every active link without downloaded_at gets at, and the work's
+// downloaded links are counted again. Neither moves updated_at.
+func (s *syncer) markLegacy(workID int64, at sql.NullString) error {
+	if !at.Valid {
+		return nil
+	}
+	res, err := s.markLegacyDownloads.ExecContext(s.ctx, at.String, workID)
+	if err != nil {
+		return fmt.Errorf("mark legacy downloads: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	if _, err := s.countDownloaded.ExecContext(s.ctx, workID); err != nil {
+		return fmt.Errorf("count downloaded links: %w", err)
+	}
+	return nil
 }

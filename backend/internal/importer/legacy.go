@@ -7,6 +7,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/yexca/dltree/backend/internal/store"
 )
 
 // legacySource reads a DLTreeDownloader-SQLite database (schema version 1)
@@ -20,6 +23,10 @@ type legacySource struct {
 
 	pending    *legacyLink // the next link row, not yet consumed
 	linksEnded bool
+
+	// downloaded maps a legacy work id to the newest requested_at of its
+	// completed downloads, as RFC 3339 UTC.
+	downloaded map[int64]string
 }
 
 type legacyLink struct {
@@ -64,6 +71,9 @@ func openLegacy(ctx context.Context, filePath string) (*legacySource, error) {
 		return nil, unreadable("the legacy database schema version is not supported", nil)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM works WHERE is_deleted = 0`).Scan(&ls.total); err != nil {
+		return nil, unreadable("the legacy database could not be read", err)
+	}
+	if ls.downloaded, err = legacyDownloads(ctx, db); err != nil {
 		return nil, unreadable("the legacy database could not be read", err)
 	}
 	ls.works, err = db.QueryContext(ctx, `
@@ -115,6 +125,9 @@ func (ls *legacySource) Next() (sourceRow, bool, error) {
 		MP3Size:     f[8].String,
 	}, false, false)
 	row.SourceRow = srcRow
+	if at, ok := ls.downloaded[id]; ok {
+		row.DownloadedAt = sql.NullString{String: at, Valid: true}
+	}
 
 	links, err := ls.linksFor(id)
 	if err != nil {
@@ -202,4 +215,57 @@ func (ls *legacySource) Close() error {
 		errs = append(errs, ls.db.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// legacyDownloads reads the legacy downloads table: per work, the newest
+// requested_at of a completed download. Times that do not parse are skipped.
+func legacyDownloads(ctx context.Context, db *sql.DB) (map[int64]string, error) {
+	out := map[int64]string{}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'downloads'`).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return out, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT work_id, requested_at FROM downloads WHERE status = 'completed'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	newest := map[int64]time.Time{}
+	for rows.Next() {
+		var id int64
+		var raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		t, ok := parseLegacyTime(raw.String)
+		if !ok {
+			continue
+		}
+		if cur, seen := newest[id]; !seen || t.After(cur) {
+			newest[id] = t
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for id, t := range newest {
+		out[id] = store.Timestamp(t)
+	}
+	return out, nil
+}
+
+// parseLegacyTime reads a DLTreeDownloader time: RFC 3339, or an ISO date-time
+// without a zone (read as UTC), with T or a space, with or without fractions.
+func parseLegacyTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05.999999999Z07:00", "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }

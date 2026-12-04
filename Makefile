@@ -31,9 +31,10 @@ backend-build:
 	cd backend && CGO_ENABLED=0 go build -ldflags "$(GO_LDFLAGS)" -o ../bin/dltree ./cmd/dltree
 
 dev-backend:
-	mkdir -p $(DEV_DIR)/config $(DEV_DIR)/cache
+	mkdir -p $(DEV_DIR)/config $(DEV_DIR)/cache $(DEV_DIR)/downloads
 	cd backend && DLTREE_HTTP_ADDR=127.0.0.1:7648 \
 		DLTREE_CONFIG_DIR=$(DEV_DIR)/config DLTREE_CACHE_DIR=$(DEV_DIR)/cache \
+		DLTREE_DOWNLOADS_DIR=$(DEV_DIR)/downloads \
 		DLTREE_STATIC_DIR=$(CURDIR)/frontend/dist \
 		go run -ldflags "$(GO_LDFLAGS)" ./cmd/dltree serve
 

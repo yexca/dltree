@@ -67,12 +67,15 @@ Rendering, per segment:
 
 1. Replace each variable with its value. In a value, `/` and `\` become a
    space, so a value never adds a segment.
-2. Replace control characters and `< > : " | ? *` with `_`; collapse runs of
-   white space to one space; trim spaces and dots at both ends.
+2. Collapse runs of white space (tabs and line breaks included) to one space;
+   replace other control characters and `< > : " | ? *` with `_`; trim spaces
+   and dots at both ends.
 3. An empty value renders as `unknown`; a segment that ends up empty becomes
    `unknown`.
 4. A segment whose name, before any extension and in any case, is `CON`,
-   `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, or `LPT1`-`LPT9` gets a trailing `_`.
+   `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, or `LPT1`-`LPT9` gets `_` after that
+   name, before any extension (`con` becomes `con_`, `NUL.txt` becomes
+   `NUL_.txt`), because Windows ignores the extension of a device name.
 5. Cut the segment to 200 bytes at a UTF-8 boundary, then trim again.
 
 The rules keep folders valid on Linux and on Windows file systems that a
@@ -106,7 +109,7 @@ queue is not paused and fewer than `download.concurrency` items run.
 | Exit 0 and the staging directory holds an entry | Move it into place (below); `completed` | |
 | Exit 0 and the staging directory is empty | `failed`, `mega_failed` | |
 | Transfer quota exceeded | back to `queued` | pauses, `mega_quota` |
-| MEGAcmd missing or its server not answering | back to `queued` | pauses, `mega_unavailable` |
+| MEGAcmd missing or its server not answering, or the client cannot start | back to `queued` | pauses, `mega_unavailable` |
 | Link gone, wrong key, or not a MEGA link | `failed`, `link_unavailable` | |
 | Any other non-zero exit | `failed`, `mega_failed` | |
 | No staged bytes added for 15 minutes | stop it; `failed`, `stalled` | |
@@ -119,8 +122,12 @@ goes away. The transfer is the one whose destination is the item's staging
 directory (`mega-transfers --only-downloads`, then `-c <tag>`). Every
 outcome deletes the staging directory.
 
-An item's `message` is MEGAcmd's text cut to 1,000 characters, with the URL
-and its key removed. It never carries a path.
+An item's `message` is the last 1,000 characters of MEGAcmd's text, with the
+URL and its key removed (by `internal/mega`) and the downloads directory
+removed (by `internal/downloads`), so it never carries a path. A completed
+item keeps no message except `already present`; an item sent back to
+`queued` by a quota or an unreachable MEGAcmd keeps its exit code and message
+until it starts again.
 
 ### Moving Into Place
 
@@ -163,7 +170,8 @@ A download's status follows its items after every change:
 - Cancel (a download): its queued items become `canceled`; its running items
   stop and become `canceled`.
 - Retry (a download): its `failed` and `canceled` items go back to `queued`
-  (the space check of [Requesting](#requesting) applies), and the download is
+  with their exit code, error code, message, and `finished_at` cleared (the
+  space check of [Requesting](#requesting) applies), and the download is
   `queued` or `running` again with `finished_at` cleared.
 - Signing out of MEGA pauses the queue with `mega_signed_out` and stops
   running items back to `queued` before `mega-logout` runs.

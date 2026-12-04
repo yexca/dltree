@@ -50,6 +50,40 @@ var sortColumns = map[string]string{
 // ValidSort reports whether s is a known sort key.
 func ValidSort(s string) bool { _, ok := sortColumns[s]; return ok }
 
+// Download filter values.
+const (
+	DownloadNone     = "none"     // has links, none downloaded
+	DownloadPartial  = "partial"  // some downloaded
+	DownloadComplete = "complete" // has links, all downloaded
+	DownloadActive   = "active"   // has a queued or running download
+)
+
+// ValidDownload reports whether s is a download filter value (empty means
+// none is applied).
+func ValidDownload(s string) bool {
+	switch s {
+	case "", DownloadNone, DownloadPartial, DownloadComplete, DownloadActive:
+		return true
+	}
+	return false
+}
+
+// activeDownloadsClause selects works with a queued or running download.
+const activeDownloadsClause = `w.id IN (SELECT d.work_id FROM downloads d WHERE d.status IN ('queued', 'running'))`
+
+func downloadClause(w *where, d string) {
+	switch d {
+	case DownloadNone:
+		w.add("w.link_count > 0 AND w.downloaded_link_count = 0")
+	case DownloadPartial:
+		w.add("w.downloaded_link_count > 0 AND w.downloaded_link_count < w.link_count")
+	case DownloadComplete:
+		w.add("w.link_count > 0 AND w.downloaded_link_count >= w.link_count")
+	case DownloadActive:
+		w.add(activeDownloadsClause)
+	}
+}
+
 // ListParams selects a page of works. The handler validates the values.
 type ListParams struct {
 	Query      string
@@ -57,6 +91,8 @@ type ListParams struct {
 	Type       string
 	Circle     string
 	VoiceActor string
+	// Download is a download filter value; empty applies none.
+	Download string
 	// Sort is a key of the sort table; empty means "code".
 	Sort string
 	// Desc reverses the order.
@@ -76,8 +112,12 @@ type ListItem struct {
 	SizeBytes   *int64   `json:"sizeBytes"`
 	LinkCount   int64    `json:"linkCount"`
 	LinkBytes   int64    `json:"linkBytes"`
-	Deleted     bool     `json:"deleted"`
-	UpdatedAt   string   `json:"updatedAt"`
+	// DownloadedLinkCount counts active links with downloadedAt set.
+	DownloadedLinkCount int64 `json:"downloadedLinkCount"`
+	// DownloadActive is true while the work has a queued or running download.
+	DownloadActive bool   `json:"downloadActive"`
+	Deleted        bool   `json:"deleted"`
+	UpdatedAt      string `json:"updatedAt"`
 }
 
 // Page is a paged list.
@@ -159,6 +199,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 		w.add(`w.id IN (SELECT wva.work_id FROM work_voice_actors wva
 			JOIN voice_actors va ON va.id = wva.voice_actor_id WHERE va.name = ?)`, p.VoiceActor)
 	}
+	downloadClause(&w, p.Download)
 
 	out := Page[ListItem]{Items: []ListItem{}, Page: p.Page, PageSize: p.PageSize}
 
@@ -202,7 +243,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 	}
 	out.Items = make([]ListItem, len(pageIDs))
 	rows, err := tx.QueryContext(ctx, `SELECT w.id, w.code, w.title, w.circle, w.work_type, w.sale_date, w.size_bytes,
-		w.link_count, w.link_bytes, w.is_deleted, w.updated_at FROM works w
+		w.link_count, w.link_bytes, w.downloaded_link_count, w.is_deleted, w.updated_at FROM works w
 		WHERE w.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
 	if err != nil {
 		return out, fmt.Errorf("works: list: %w", err)
@@ -213,7 +254,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 		var title, circle, wtype, sale sql.NullString
 		var size sql.NullInt64
 		if err := rows.Scan(&id, &it.Code, &title, &circle, &wtype, &sale, &size,
-			&it.LinkCount, &it.LinkBytes, &it.Deleted, &it.UpdatedAt); err != nil {
+			&it.LinkCount, &it.LinkBytes, &it.DownloadedLinkCount, &it.Deleted, &it.UpdatedAt); err != nil {
 			rows.Close()
 			return out, fmt.Errorf("works: list: %w", err)
 		}
@@ -227,6 +268,27 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 	}
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("works: list: %w", err)
+	}
+
+	if len(ids) > 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.work_id FROM downloads d
+			WHERE d.work_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND d.status IN ('queued', 'running')`, ids...)
+		if err != nil {
+			return out, fmt.Errorf("works: active downloads: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return out, fmt.Errorf("works: active downloads: %w", err)
+			}
+			if i, ok := index[id]; ok {
+				out.Items[i].DownloadActive = true
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return out, fmt.Errorf("works: active downloads: %w", err)
+		}
 	}
 
 	if len(ids) > 0 {
@@ -317,38 +379,51 @@ type Size struct {
 
 // Link is an active download link.
 type Link struct {
-	ID        int64  `json:"id"`
-	Group     string `json:"group"`
-	Order     int    `json:"order"`
-	FileName  string `json:"fileName"`
-	SizeBytes int64  `json:"sizeBytes"`
-	URL       string `json:"url"`
+	ID           int64   `json:"id"`
+	Group        string  `json:"group"`
+	Order        int     `json:"order"`
+	FileName     string  `json:"fileName"`
+	SizeBytes    int64   `json:"sizeBytes"`
+	URL          string  `json:"url"`
+	DownloadedAt *string `json:"downloadedAt"`
+	// ActiveDownload is the queued or running item fetching the link. Its
+	// DoneBytes is 0 here; the handler fills in a running item's progress.
+	ActiveDownload *ActiveDownload `json:"activeDownload"`
+}
+
+// ActiveDownload is a queued or running download item of a link.
+type ActiveDownload struct {
+	DownloadID int64  `json:"downloadId"`
+	ItemID     int64  `json:"itemId"`
+	Status     string `json:"status"`
+	DoneBytes  int64  `json:"doneBytes"`
 }
 
 // Detail is one work with its active links.
 type Detail struct {
-	Code            string   `json:"code"`
-	Title           *string  `json:"title"`
-	Circle          *string  `json:"circle"`
-	VoiceActors     []string `json:"voiceActors"`
-	VoiceActorsRaw  *string  `json:"voiceActorsRaw"`
-	Tags            *string  `json:"tags"`
-	WorkType        *string  `json:"workType"`
-	SaleDate        *string  `json:"saleDate"`
-	Note            *string  `json:"note"`
-	ArchiveSize     Size     `json:"archiveSize"`
-	MP3Size         Size     `json:"mp3Size"`
-	SizeBytes       *int64   `json:"sizeBytes"`
-	LinkCount       int64    `json:"linkCount"`
-	LinkBytes       int64    `json:"linkBytes"`
-	Deleted         bool     `json:"deleted"`
-	DeletedAt       *string  `json:"deletedAt"`
-	FirstImportID   int64    `json:"firstImportId"`
-	LastImportID    int64    `json:"lastImportId"`
-	ChangedRevision int64    `json:"changedRevision"`
-	CreatedAt       string   `json:"createdAt"`
-	UpdatedAt       string   `json:"updatedAt"`
-	Links           []Link   `json:"links"`
+	Code                string   `json:"code"`
+	Title               *string  `json:"title"`
+	Circle              *string  `json:"circle"`
+	VoiceActors         []string `json:"voiceActors"`
+	VoiceActorsRaw      *string  `json:"voiceActorsRaw"`
+	Tags                *string  `json:"tags"`
+	WorkType            *string  `json:"workType"`
+	SaleDate            *string  `json:"saleDate"`
+	Note                *string  `json:"note"`
+	ArchiveSize         Size     `json:"archiveSize"`
+	MP3Size             Size     `json:"mp3Size"`
+	SizeBytes           *int64   `json:"sizeBytes"`
+	LinkCount           int64    `json:"linkCount"`
+	LinkBytes           int64    `json:"linkBytes"`
+	DownloadedLinkCount int64    `json:"downloadedLinkCount"`
+	Deleted             bool     `json:"deleted"`
+	DeletedAt           *string  `json:"deletedAt"`
+	FirstImportID       int64    `json:"firstImportId"`
+	LastImportID        int64    `json:"lastImportId"`
+	ChangedRevision     int64    `json:"changedRevision"`
+	CreatedAt           string   `json:"createdAt"`
+	UpdatedAt           string   `json:"updatedAt"`
+	Links               []Link   `json:"links"`
 }
 
 // Get returns the work whose code is code: an exact match first, otherwise a
@@ -362,7 +437,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 
 	const cols = `SELECT id, code, title, circle, voice_actors_raw, tags_raw, work_type, sale_date, note,
 		archive_size_raw, archive_size_bytes, mp3_size_raw, mp3_size_bytes, size_bytes,
-		link_count, link_bytes, is_deleted, deleted_at, first_import_id, last_import_id,
+		link_count, link_bytes, downloaded_link_count, is_deleted, deleted_at, first_import_id, last_import_id,
 		changed_revision, created_at, updated_at FROM works `
 	var d Detail
 	var id int64
@@ -370,7 +445,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		var title, circle, vaRaw, tags, wtype, sale, note, aRaw, mRaw, deletedAt sql.NullString
 		var aBytes, mBytes, size sql.NullInt64
 		err := row.Scan(&id, &d.Code, &title, &circle, &vaRaw, &tags, &wtype, &sale, &note,
-			&aRaw, &aBytes, &mRaw, &mBytes, &size, &d.LinkCount, &d.LinkBytes, &d.Deleted, &deletedAt,
+			&aRaw, &aBytes, &mRaw, &mBytes, &size, &d.LinkCount, &d.LinkBytes, &d.DownloadedLinkCount, &d.Deleted, &deletedAt,
 			&d.FirstImportID, &d.LastImportID, &d.ChangedRevision, &d.CreatedAt, &d.UpdatedAt)
 		if err != nil {
 			return err
@@ -412,16 +487,27 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 	}
 
 	d.Links = []Link{}
-	rows, err = tx.QueryContext(ctx, `SELECT id, link_group, link_order, file_name, size_bytes, url
-		FROM download_links WHERE work_id = ? AND is_deleted = 0 ORDER BY link_group, link_order, id`, id)
+	rows, err = tx.QueryContext(ctx, `SELECT l.id, l.link_group, l.link_order, l.file_name, l.size_bytes, l.url,
+		l.downloaded_at, i.download_id, i.id, i.status
+		FROM download_links l
+		LEFT JOIN download_items i ON i.id = (SELECT a.id FROM download_items a
+			WHERE a.link_id = l.id AND a.status IN ('queued', 'running') ORDER BY a.id DESC LIMIT 1)
+		WHERE l.work_id = ? AND l.is_deleted = 0 ORDER BY l.link_group, l.link_order, l.id`, id)
 	if err != nil {
 		return Detail{}, fmt.Errorf("works: get links: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var l Link
-		if err := rows.Scan(&l.ID, &l.Group, &l.Order, &l.FileName, &l.SizeBytes, &l.URL); err != nil {
+		var downloadedAt, itemStatus sql.NullString
+		var downloadID, itemID sql.NullInt64
+		if err := rows.Scan(&l.ID, &l.Group, &l.Order, &l.FileName, &l.SizeBytes, &l.URL,
+			&downloadedAt, &downloadID, &itemID, &itemStatus); err != nil {
 			return Detail{}, fmt.Errorf("works: get links: %w", err)
+		}
+		l.DownloadedAt = str(downloadedAt)
+		if itemID.Valid {
+			l.ActiveDownload = &ActiveDownload{DownloadID: downloadID.Int64, ItemID: itemID.Int64, Status: itemStatus.String}
 		}
 		d.Links = append(d.Links, l)
 	}

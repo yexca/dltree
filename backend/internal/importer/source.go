@@ -44,6 +44,9 @@ type sourceRow struct {
 	Fields  workFields
 	Links   linkParse
 	Errors  []rowError
+	// DownloadedAt is set by the legacy source when the legacy database
+	// records a completed download of the work (RFC 3339 UTC).
+	DownloadedAt sql.NullString
 }
 
 // source yields the data rows of a workbook or a legacy database.

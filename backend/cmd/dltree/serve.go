@@ -15,10 +15,10 @@ import (
 	"github.com/yexca/dltree/backend/internal/auth"
 	"github.com/yexca/dltree/backend/internal/buildinfo"
 	"github.com/yexca/dltree/backend/internal/config"
+	"github.com/yexca/dltree/backend/internal/downloads"
 	"github.com/yexca/dltree/backend/internal/httpapi"
 	"github.com/yexca/dltree/backend/internal/importer"
 	"github.com/yexca/dltree/backend/internal/jobs"
-	"github.com/yexca/dltree/backend/internal/mega"
 	"github.com/yexca/dltree/backend/internal/store"
 	"github.com/yexca/dltree/backend/internal/workindex"
 )
@@ -57,6 +57,11 @@ func serve(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Info("deleted leftover uploads", "count", n)
 	}
+	// A downloads directory that cannot be created only makes downloads
+	// unavailable; the queue status says so.
+	if err := os.MkdirAll(cfg.DownloadsDir, 0o755); err != nil {
+		slog.Warn("create the downloads directory; downloads are unavailable", "err", err)
+	}
 
 	// 2. Database and migrations.
 	db, err := store.Open(ctx, cfg.DBPath, cfg.DBReadConnections)
@@ -78,14 +83,35 @@ func serve(ctx context.Context) error {
 		return err
 	}
 
-	// 5. Listen.
+	// 5. Downloads: running items back to queued, staging emptied; the
+	// scheduler cancels MEGAcmd's own download transfers in the background,
+	// then starts. Signing out of MEGA pauses the queue first.
+	var queue *downloads.Queue
+	megaClient, megaTransfers := newMegaClient(cfg, func(ctx context.Context) error {
+		return queue.StopForSignOut(ctx)
+	})
+	getAvailable := megaGetResolves(cfg.MegaCmdDir)
+	if !megaTransfersBuilt {
+		getAvailable = func() error { return errors.New("this build cannot run mega-get") }
+	}
+	queue = downloads.New(downloads.Options{DB: db, MEGA: megaTransfers, Dir: cfg.DownloadsDir, GetAvailable: getAvailable})
+	if err := queue.Recover(ctx); err != nil {
+		return fmt.Errorf("recover the download queue: %w", err)
+	}
+	queue.Start()
+	if ok, msg := queue.Availability(); !ok {
+		slog.Warn("downloads are unavailable", "reason", msg)
+	}
+
+	// 6. Listen.
 	jobManager := jobs.NewManager(jobs.DBImporter{DB: db})
 	handler := httpapi.New(httpapi.Options{
 		DB:             db,
 		Sessions:       sessions,
 		Jobs:           jobManager,
+		Downloads:      queue,
 		WorkIndex:      workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"}),
-		Mega:           mega.NewHandler(mega.NewClient(mega.Config{CommandDir: cfg.MegaCmdDir})),
+		Mega:           megaHandler(megaClient),
 		StaticDir:      cfg.StaticDir,
 		UploadsDir:     cfg.UploadsDir(),
 		UploadMaxBytes: cfg.UploadMaxBytes,
@@ -112,7 +138,10 @@ func serve(ctx context.Context) error {
 
 	select {
 	case err := <-serveErr:
-		jobManager.Shutdown(context.Background())
+		stopCtx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
+		defer cancel()
+		jobManager.Shutdown(stopCtx)
+		queue.Shutdown(stopCtx)
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
@@ -124,12 +153,17 @@ func serve(ctx context.Context) error {
 	defer cancel()
 	jobsDone := make(chan error, 1)
 	go func() { jobsDone <- jobManager.Shutdown(shutdownCtx) }()
+	queueDone := make(chan error, 1)
+	go func() { queueDone <- queue.Shutdown(shutdownCtx) }()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("http shutdown incomplete", "err", err)
 		srv.Close()
 	}
 	if err := <-jobsDone; err != nil {
 		slog.Warn("import did not stop in time", "err", err)
+	}
+	if err := <-queueDone; err != nil {
+		slog.Warn("downloads did not stop in time", "err", err)
 	}
 	sessions.Wait()
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {

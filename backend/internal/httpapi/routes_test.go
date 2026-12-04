@@ -102,7 +102,7 @@ func TestWorksRoutes(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 	first := page.Items[0]
-	wantKeys := []string{"circle", "code", "deleted", "linkBytes", "linkCount", "saleDate", "sizeBytes", "title", "updatedAt", "voiceActors", "workType"}
+	wantKeys := []string{"circle", "code", "deleted", "downloadActive", "downloadedLinkCount", "linkBytes", "linkCount", "saleDate", "sizeBytes", "title", "updatedAt", "voiceActors", "workType"}
 	if keys := sortedKeys(first); !reflect.DeepEqual(keys, wantKeys) {
 		t.Fatalf("item keys = %v", keys)
 	}
@@ -331,12 +331,12 @@ func TestSettingsRoutes(t *testing.T) {
 	ts := newServer(t)
 	w := ts.do(http.MethodGet, "/api/settings", nil)
 	expectStatus(t, w, http.StatusOK)
-	if w.Body.String() != `{"import":{"largeRemovalThresholdPercent":10}}`+"\n" {
+	if w.Body.String() != `{"import":{"largeRemovalThresholdPercent":10},"download":{"concurrency":2,"folderTemplate":"{code}","minFreeMB":10240}}`+"\n" {
 		t.Fatalf("default settings = %s", w.Body.String())
 	}
 	w = ts.do(http.MethodPut, "/api/settings", map[string]any{"import": map[string]any{"largeRemovalThresholdPercent": 25}})
 	expectStatus(t, w, http.StatusOK)
-	if w.Body.String() != `{"import":{"largeRemovalThresholdPercent":25}}`+"\n" {
+	if w.Body.String() != `{"import":{"largeRemovalThresholdPercent":25},"download":{"concurrency":2,"folderTemplate":"{code}","minFreeMB":10240}}`+"\n" {
 		t.Fatalf("saved settings = %s", w.Body.String())
 	}
 	if s, _ := jobs.LoadImportSettings(t.Context(), ts.db); s.LargeRemovalThresholdPercent != 25 {
