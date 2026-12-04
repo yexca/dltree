@@ -82,6 +82,15 @@ func TestWorkIndexMountedWithoutAdminAuthOrCSRF(t *testing.T) {
 	expectStatus(t, ts.serve(r), http.StatusOK)
 }
 
+func TestWorkIndexPrefixWithoutSlashIsNotRedirected(t *testing.T) {
+	ts := newServer(t)
+	w := ts.do(http.MethodGet, "/work-index/v1", nil)
+	expectStatus(t, w, http.StatusOK)
+	if got := decode[map[string]string](t, w); got["fake"] != "workindex" || got["path"] != "/work-index/v1" {
+		t.Fatalf("work index got %v", got)
+	}
+}
+
 func TestCSRFGuard(t *testing.T) {
 	ts := newServer(t)
 	body := `{"name":"Kikoto"}`

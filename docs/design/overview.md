@@ -54,8 +54,8 @@ browser (React SPA)        Kikoto (dltree source)
    /config/dltree.db                /root/.megaCmd (session)
 ```
 
-- One binary, `dltree`, with subcommands `serve` (default), `import`, and
-  `version`.
+- One binary, `dltree`, with subcommands `serve` (default), `import`,
+  `healthcheck` (the image's Docker health check), and `version`.
 - SQLite through `modernc.org/sqlite` (no CGO). WAL mode, so readers (UI and
   Work Index API) keep a consistent snapshot while an import writes.
 - The standard library `net/http` with Go 1.22+ routing patterns. No web

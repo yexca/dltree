@@ -94,12 +94,13 @@ Owns: `backend/internal/httpapi/**`, `backend/internal/works/**`,
 
 - `serve`: the [Startup](deployment.md#startup) sequence and graceful
   shutdown.
-- Composition: mount `workindex.NewHandler` at `/work-index/v1/`,
+- Composition: mount `workindex.NewHandler` at `/work-index/v1/` (and at
+  `/work-index/v1` itself, so the bare prefix is never redirected),
   `mega.NewHandler` at `/api/mega/` behind the admin middleware, the
   rest of [Admin API](admin-api.md), `/healthz`, and the static SPA
-  (`index.html` for any other `GET` that is not a file; `Cache-Control:
-  no-cache` on `index.html`, `public, max-age=31536000, immutable` on
-  `/assets/*`).
+  (`index.html` for any other `GET` that is not a file, except a missing
+  `/assets/*` file, which is `404`; `Cache-Control: no-cache` on
+  `index.html`, `public, max-age=31536000, immutable` on `/assets/*`).
 - Middleware: request log (method, path, status, duration; never query
   strings of `/api/session` or bodies), panic recovery, the CSRF guard,
   admin sessions and the sign-in throttle, security headers

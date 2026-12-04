@@ -78,6 +78,9 @@ func New(opts Options) http.Handler {
 	root.Handle("/api/", s.csrfGuard(s.requireSession(api)))
 	if opts.WorkIndex != nil {
 		root.Handle("/work-index/v1/", opts.WorkIndex)
+		// The exact path too: without it ServeMux redirects to the trailing
+		// slash, and the contract forbids redirects.
+		root.Handle("/work-index/v1", opts.WorkIndex)
 	}
 	root.HandleFunc("GET /healthz", s.healthz)
 	root.Handle("/", newStatic(opts.StaticDir))

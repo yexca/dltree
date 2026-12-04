@@ -66,5 +66,4 @@ spec page in the same commit as the code that changes a shape.
 
 - Commits are signed through the user's 1Password SSH agent. If signing needs
   approval or fails, stop and ask; never disable or bypass signing.
-- There is no remote. Never push, and never add a remote.
 - Work on your task branch; `main` changes only through the PM's merges.
