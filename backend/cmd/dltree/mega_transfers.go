@@ -1,9 +1,5 @@
-//go:build dltree_mega_transfers
-
-// This file adapts internal/mega's v2 transfer methods to the download
-// queue. It builds once D1's internal/mega (Get, GetResult, GetProblem,
-// CancelDownloadTo, CancelAllDownloads, Config.BeforeLogout) is merged: at
-// that merge, delete mega_transfers_stub.go and the build constraint above.
+// This file adapts internal/mega's transfer methods to the download queue,
+// which never imports internal/mega.
 
 package main
 
