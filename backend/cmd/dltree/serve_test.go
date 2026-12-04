@@ -35,6 +35,7 @@ func TestServeStartsAndStops(t *testing.T) {
 	t.Setenv("DLTREE_HTTP_ADDR", addr)
 	t.Setenv("DLTREE_CONFIG_DIR", filepath.Join(dir, "config"))
 	t.Setenv("DLTREE_CACHE_DIR", cacheDir)
+	t.Setenv("DLTREE_DOWNLOADS_DIR", filepath.Join(dir, "downloads"))
 	t.Setenv("DLTREE_STATIC_DIR", "")
 	t.Setenv("DLTREE_ADMIN_PASSWORD", "example-password")
 
@@ -65,6 +66,9 @@ func TestServeStartsAndStops(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "config", "dltree.db")); err != nil {
 		t.Fatalf("database not created: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "downloads")); err != nil || !fi.IsDir() {
+		t.Fatalf("downloads directory not created: %v", err)
 	}
 	resp, err := http.Get(base + "/api/session")
 	if err != nil {

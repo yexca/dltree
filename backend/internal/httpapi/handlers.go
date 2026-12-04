@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yexca/dltree/backend/internal/auth"
+	"github.com/yexca/dltree/backend/internal/downloads"
 	"github.com/yexca/dltree/backend/internal/httpx"
 	"github.com/yexca/dltree/backend/internal/jobs"
 	"github.com/yexca/dltree/backend/internal/works"
@@ -119,6 +120,7 @@ type overviewResponse struct {
 	works.Overview
 	LastImport *works.ImportSummary `json:"lastImport"`
 	WorkIndex  workIndexState       `json:"workIndex"`
+	Downloads  downloads.ItemCounts `json:"downloads"`
 }
 
 func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
@@ -138,10 +140,16 @@ func (s *server) getOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	dl, err := s.Downloads.Counts(ctx)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, overviewResponse{
 		Overview:   o,
 		LastImport: last,
 		WorkIndex:  workIndexState{TokenRequired: n > 0 || s.EnvIndexToken, TokenCount: n, EnvToken: s.EnvIndexToken},
+		Downloads:  dl,
 	})
 }
 
@@ -160,6 +168,10 @@ func (s *server) listWorks(w http.ResponseWriter, r *http.Request) {
 	}
 	if !works.ValidSort(sort) {
 		httpx.WriteError(w, r, httpx.BadRequest("sort must be code, title, circle, saleDate, size, or updated."))
+		return
+	}
+	if !works.ValidDownload(q.Get("download")) {
+		httpx.WriteError(w, r, httpx.BadRequest("download must be none, partial, complete, or active."))
 		return
 	}
 	desc := sort == "updated"
@@ -184,6 +196,7 @@ func (s *server) listWorks(w http.ResponseWriter, r *http.Request) {
 		Type:       q.Get("type"),
 		Circle:     q.Get("circle"),
 		VoiceActor: q.Get("voiceActor"),
+		Download:   q.Get("download"),
 		Sort:       sort,
 		Desc:       desc,
 		Page:       page,
@@ -220,6 +233,11 @@ func (s *server) getWork(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	for _, l := range d.Links {
+		if l.ActiveDownload != nil && l.ActiveDownload.Status == downloads.StatusRunning {
+			l.ActiveDownload.DoneBytes = s.Downloads.DoneBytes(l.ActiveDownload.ItemID)
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
 
@@ -250,33 +268,89 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
 // --- Settings ---
 
 type settingsBody struct {
-	Import *jobs.ImportSettings `json:"import"`
+	Import   *jobs.ImportSettings `json:"import"`
+	Download *downloads.Settings  `json:"download"`
 }
 
 func (s *server) getSettings(w http.ResponseWriter, r *http.Request) {
-	st, err := jobs.LoadImportSettings(r.Context(), s.DB)
+	imp, err := jobs.LoadImportSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, settingsBody{Import: &st})
+	dl, err := downloads.LoadSettings(r.Context(), s.DB)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, settingsBody{Import: &imp, Download: &dl})
+}
+
+// putSettingsBody has pointer fields so a section that leaves a field out is
+// refused rather than read as zero.
+type putSettingsBody struct {
+	Import *struct {
+		LargeRemovalThresholdPercent *int `json:"largeRemovalThresholdPercent"`
+	} `json:"import"`
+	Download *struct {
+		Concurrency    *int    `json:"concurrency"`
+		FolderTemplate *string `json:"folderTemplate"`
+		MinFreeMB      *int64  `json:"minFreeMB"`
+	} `json:"download"`
 }
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var body settingsBody
+	var body putSettingsBody
 	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if body.Import == nil || !jobs.ValidThreshold(body.Import.LargeRemovalThresholdPercent) {
-		httpx.WriteError(w, r, httpx.BadRequest("largeRemovalThresholdPercent must be between 1 and 100."))
+	if body.Import == nil && body.Download == nil {
+		httpx.WriteError(w, r, httpx.BadRequest("Send an import or a download section."))
 		return
 	}
-	if err := jobs.SaveImportSettings(r.Context(), s.DB, *body.Import); err != nil {
+	rows := map[string]string{}
+	if b := body.Import; b != nil {
+		if b.LargeRemovalThresholdPercent == nil || !jobs.ValidThreshold(*b.LargeRemovalThresholdPercent) {
+			httpx.WriteError(w, r, httpx.BadRequest("largeRemovalThresholdPercent must be between 1 and 100."))
+			return
+		}
+		for k, v := range (jobs.ImportSettings{LargeRemovalThresholdPercent: *b.LargeRemovalThresholdPercent}).Rows() {
+			rows[k] = v
+		}
+	}
+	if b := body.Download; b != nil {
+		if b.Concurrency == nil || b.FolderTemplate == nil || b.MinFreeMB == nil {
+			httpx.WriteError(w, r, httpx.BadRequest("The download section needs concurrency, folderTemplate, and minFreeMB."))
+			return
+		}
+		ds := downloads.Settings{Concurrency: *b.Concurrency, FolderTemplate: *b.FolderTemplate, MinFreeMB: *b.MinFreeMB}
+		if err := ds.Validate(); err != nil {
+			httpx.WriteError(w, r, httpx.BadRequest(capitalize(err.Error())+"."))
+			return
+		}
+		for k, v := range ds.Rows() {
+			rows[k] = v
+		}
+	}
+	if err := jobs.SaveSettings(r.Context(), s.DB, rows); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	if body.Download != nil {
+		if err := s.Downloads.ReloadSettings(r.Context()); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	s.getSettings(w, r)
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // --- Work Index tokens ---

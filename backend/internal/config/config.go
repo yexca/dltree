@@ -14,6 +14,7 @@ type Config struct {
 	HTTPAddr            string
 	ConfigDir           string
 	CacheDir            string
+	DownloadsDir        string
 	DBPath              string
 	StaticDir           string
 	AdminPassword       string
@@ -42,6 +43,7 @@ func Load(getenv func(string) string) (Config, error) {
 		HTTPAddr:      get("DLTREE_HTTP_ADDR", "0.0.0.0:7648"),
 		ConfigDir:     get("DLTREE_CONFIG_DIR", "/config"),
 		CacheDir:      get("DLTREE_CACHE_DIR", "/cache"),
+		DownloadsDir:  get("DLTREE_DOWNLOADS_DIR", "/downloads"),
 		StaticDir:     get("DLTREE_STATIC_DIR", "/app/static"),
 		AdminPassword: getenv("DLTREE_ADMIN_PASSWORD"),
 		IndexToken:    strings.TrimSpace(getenv("DLTREE_INDEX_TOKEN")),

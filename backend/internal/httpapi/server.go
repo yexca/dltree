@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/auth"
+	"github.com/yexca/dltree/backend/internal/downloads"
 	"github.com/yexca/dltree/backend/internal/httpx"
 	"github.com/yexca/dltree/backend/internal/jobs"
 	"github.com/yexca/dltree/backend/internal/store"
@@ -21,6 +22,8 @@ type Options struct {
 	// Throttle limits sign-in failures; nil uses auth.NewThrottle().
 	Throttle *auth.Throttle
 	Jobs     *jobs.Manager
+	// Downloads is the download queue.
+	Downloads *downloads.Queue
 	// WorkIndex is mounted at /work-index/v1/ and does its own token auth.
 	WorkIndex http.Handler
 	// Mega is mounted at /api/mega/ behind the admin middleware.
@@ -62,6 +65,14 @@ func New(opts Options) http.Handler {
 	api.HandleFunc("GET /api/imports/{id}/errors.csv", s.exportImportErrors)
 	api.HandleFunc("GET /api/jobs", s.listJobs)
 	api.HandleFunc("GET /api/jobs/{id}", s.getJob)
+	api.HandleFunc("GET /api/downloads/queue", s.getQueue)
+	api.HandleFunc("PUT /api/downloads/queue", s.putQueue)
+	api.HandleFunc("GET /api/downloads/folder-preview", s.folderPreview)
+	api.HandleFunc("GET /api/downloads", s.listDownloads)
+	api.HandleFunc("POST /api/downloads", s.createDownloads)
+	api.HandleFunc("GET /api/downloads/{id}", s.getDownload)
+	api.HandleFunc("POST /api/downloads/{id}/cancel", s.cancelDownload)
+	api.HandleFunc("POST /api/downloads/{id}/retry", s.retryDownload)
 	api.HandleFunc("GET /api/settings", s.getSettings)
 	api.HandleFunc("PUT /api/settings", s.putSettings)
 	api.HandleFunc("GET /api/tokens", s.listTokens)

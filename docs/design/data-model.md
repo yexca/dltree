@@ -247,6 +247,8 @@ through the same engine, opened read-only:
 - Downloads: when the legacy `downloads` table has a row with
   `status = 'completed'` for a work, every active link of that work whose
   `downloaded_at` is `NULL` gets the newest such row's `requested_at`
-  (normalized to RFC 3339 UTC), and `downloaded_link_count` is recomputed. The
+  (normalized to RFC 3339 UTC; a time without a zone is read as UTC, and a
+  value that does not parse is ignored), and `downloaded_link_count` is
+  recomputed. The
   legacy table records whole works, not links, so this is the closest match.
 - Any other schema version is `unreadable_file`.

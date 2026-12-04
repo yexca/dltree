@@ -9,13 +9,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/auth"
+	"github.com/yexca/dltree/backend/internal/downloads"
+	"github.com/yexca/dltree/backend/internal/downloads/downloadstest"
 	"github.com/yexca/dltree/backend/internal/httpapi"
 	"github.com/yexca/dltree/backend/internal/httpx"
 	"github.com/yexca/dltree/backend/internal/importer"
@@ -74,6 +78,10 @@ type testServer struct {
 	sessions *auth.Sessions
 	uploads  string
 	megaHits int
+	queue    *downloads.Queue
+	mega     *downloadstest.Fake
+	dlDir    string
+	free     atomic.Int64
 }
 
 type option func(*httpapi.Options)
@@ -86,15 +94,25 @@ func newServer(t *testing.T, opts ...option) *testServer {
 	t.Helper()
 	ts := &testServer{t: t, db: workstest.OpenDB(t), imp: &fakeImporter{release: make(chan struct{})}, uploads: t.TempDir()}
 	ts.jobs = jobs.NewManager(ts.imp)
+	ts.mega = downloadstest.New()
+	ts.dlDir = filepath.Join(t.TempDir(), "downloads")
+	ts.free.Store(1 << 40)
+	ts.queue = downloads.New(downloads.Options{DB: ts.db, MEGA: ts.mega, Dir: ts.dlDir, SampleInterval: 2 * time.Millisecond,
+		DiskSpace: func(string) (int64, int64, error) { return ts.free.Load(), 2 << 40, nil }})
+	if err := ts.queue.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		ts.imp.finish()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		ts.jobs.Shutdown(ctx)
+		ts.queue.Shutdown(ctx)
 	})
 	o := httpapi.Options{
-		DB:   ts.db,
-		Jobs: ts.jobs,
+		DB:        ts.db,
+		Jobs:      ts.jobs,
+		Downloads: ts.queue,
 		WorkIndex: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSON(w, http.StatusOK, map[string]string{"fake": "workindex", "path": r.URL.Path})
 		}),
