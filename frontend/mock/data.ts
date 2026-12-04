@@ -10,9 +10,11 @@ import type {
   JobPhase,
   MegaStatus,
   RowError,
+  Settings,
   WorkDetail,
   WorkLink,
 } from "../src/lib/api.ts";
+import { createDownload, createQueue, finishItem, settleSeeded, type MockQueue } from "./downloads.ts";
 
 /** A small deterministic PRNG so every dev server start shows the same data. */
 function random(seed: number) {
@@ -44,11 +46,15 @@ function sizeRaw(bytes: number) {
   return `${(bytes / MB).toFixed(1)} MB`;
 }
 
-export type MockWork = WorkDetail;
+/** A link as stored; `activeDownload` is worked out from the queue when answering. */
+export type MockLink = Omit<WorkLink, "activeDownload">;
+
+/** A work as stored; `downloadedLinkCount` is counted from the links when answering. */
+export type MockWork = Omit<WorkDetail, "links" | "downloadedLinkCount"> & { links: MockLink[] };
 
 let linkId = 1;
 
-function makeLinks(code: string, total: number): WorkLink[] {
+function makeLinks(code: string, total: number): MockLink[] {
   const count = between(1, 4);
   const groups = ["C", "C", "S", "M"];
   return Array.from({ length: count }, (_, index) => {
@@ -61,6 +67,7 @@ function makeLinks(code: string, total: number): WorkLink[] {
       fileName: rand() < 0.04 ? null : `${code}${suffix}.${index === 3 ? "mp3.zip" : "zip"}`,
       sizeBytes: rand() < 0.05 ? null : size,
       url: `https://mega.example/file/${code.toLowerCase()}${index}#key${between(1000, 9999)}`,
+      downloadedAt: null,
     };
   });
 }
@@ -262,7 +269,8 @@ export type MockState = {
   jobs: MockJob[];
   mega: MegaStatus;
   megaAccount: { email: string; password: string };
-  settings: { import: { largeRemovalThresholdPercent: number } };
+  settings: Settings;
+  queue: MockQueue;
   tokens: ApiToken[];
   envToken: boolean;
   revision: number;
@@ -279,6 +287,7 @@ const megaCommands = {
   df: "/usr/bin/mega-df",
   version: "/usr/bin/mega-version",
   get: "/usr/bin/mega-get",
+  transfers: "/usr/bin/mega-transfers",
 };
 
 export function signedOutMega(): MegaStatus {
@@ -301,7 +310,11 @@ export function createState(): MockState {
     jobs: [],
     mega: signedOutMega(),
     megaAccount: { email: "user@example.com", password: "example" },
-    settings: { import: { largeRemovalThresholdPercent: 10 } },
+    settings: {
+      import: { largeRemovalThresholdPercent: 10 },
+      download: { concurrency: 2, folderTemplate: "{circle}/{code}", minFreeMB: 10240 },
+    },
+    queue: createQueue(),
     tokens: [
       { id: 1, name: "Kikoto", hint: "x7Qa", createdAt: daysAgo(30), lastUsedAt: daysAgo(0.02) },
       { id: 2, name: "Old laptop", hint: "Lm2k", createdAt: daysAgo(90), lastUsedAt: null },
@@ -316,7 +329,54 @@ export function createState(): MockState {
   // One import is already running when the dev server starts, so the shell's
   // indicator and the Imports page have something to follow.
   startJob(state, "Example workbook 4.xlsx", 2_601_455, { fullSync: true, allowLargeRemoval: false }, 45_000);
+  seedDownloads(state);
   return state;
+}
+
+/**
+ * Downloads that exist when the dev server starts, so every download state
+ * shows: finished history (completed, partly failed, canceled, stalled) that
+ * marks works downloaded or partly downloaded, and a queue that starts
+ * running at once.
+ */
+function seedDownloads(state: MockState) {
+  const day = 86_400_000;
+  type Plan = { work: MockWork; kind: "complete" | "partial" | "failed" | "canceled" | "stalled"; startMs: number };
+  const plans: Plan[] = [];
+  const activeCodes: MockWork[] = [];
+  state.works.forEach((work, index) => {
+    const n = index + 1;
+    if (work.deleted || work.links.length === 0) return;
+    const startMs = now - (((n * 7919) % 2900) / 100 + 0.1) * day;
+    if (n % 7 === 1) plans.push({ work, kind: "complete", startMs });
+    else if (n % 11 === 2) plans.push({ work, kind: "partial", startMs });
+    else if (n % 19 === 4) plans.push({ work, kind: "failed", startMs });
+    else if (n % 23 === 6) plans.push({ work, kind: "canceled", startMs });
+    else if (n % 29 === 8) plans.push({ work, kind: "stalled", startMs });
+    else if ([3, 5, 9, 10, 12, 14, 16, 17].includes(n)) activeCodes.push(work);
+  });
+  plans.sort((a, b) => a.startMs - b.startMs);
+  for (const plan of plans) {
+    const links = plan.kind === "partial" ? plan.work.links.slice(0, 1) : plan.work.links;
+    const download = createDownload(state, plan.work, links, plan.startMs - 2_000);
+    let at = plan.startMs;
+    download.items.forEach((item, position) => {
+      if (plan.kind === "canceled") at = finishItem(state, item, "canceled", at);
+      else if (plan.kind === "failed" && position === 0) at = finishItem(state, item, "failed", at, "link_unavailable");
+      else if (plan.kind === "stalled" && position === download.items.length - 1)
+        at = finishItem(state, item, "failed", at, "stalled");
+      else at = finishItem(state, item, "completed", at);
+    });
+    settleSeeded(download, plan.startMs, at);
+  }
+  activeCodes.forEach((work, index) =>
+    createDownload(state, work, work.links, now - (activeCodes.length - index) * 4_000),
+  );
+}
+
+/** `downloadedLinkCount` for a stored work. */
+export function downloadedLinkCount(work: MockWork) {
+  return work.links.filter((link) => link.downloadedAt).length;
 }
 
 let jobCounter = 0;

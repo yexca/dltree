@@ -18,6 +18,7 @@
     "overview": "Overview",
     "works": "Works",
     "imports": "Imports",
+    "downloads": "Downloads",
     "mega": "MEGA",
     "settings": "Settings"
   },
@@ -25,7 +26,11 @@
     "openMenu": "Open menu",
     "signOut": "Sign out",
     "importRunning": "Import running",
-    "importRunningPercent": "Import {{percent}}"
+    "importRunningPercent": "Import {{percent}}",
+    "downloadsActive_one": "{{formatted}} download item in the queue",
+    "downloadsActive_other": "{{formatted}} download items in the queue",
+    "downloadsPaused_one": "Downloads paused, {{count}} item waiting",
+    "downloadsPaused_other": "Downloads paused, {{count}} items waiting"
   },
   "theme": {
     "label": "Theme",
@@ -67,7 +72,10 @@
     "workIndex": "Work Index",
     "open": "Open: no token required",
     "tokenRequired_one": "Token required ({{count}} token)",
-    "tokenRequired_other": "Token required ({{count}} tokens)"
+    "tokenRequired_other": "Token required ({{count}} tokens)",
+    "downloads": "Downloads",
+    "downloadsCounts": "{{running}} running · {{queued}} queued",
+    "downloadedFiles": "{{done}} of {{total}} files downloaded"
   },
   "works": {
     "title": "Works",
@@ -136,7 +144,55 @@
       "unnamedFile": "Unnamed file",
       "copyLink": "Copy link",
       "total": "Total",
-      "copyAllLinks": "Copy all links"
+      "copyAllLinks": "Copy all links",
+      "selectFile": "Select {{name}}",
+      "downloaded": "Downloaded",
+      "downloadedAt": "Downloaded {{date}}",
+      "download": "Download",
+      "downloadSize": "Download ({{size}})",
+      "queuedFiles_one": "Queued {{count}} file",
+      "queuedFiles_other": "Queued {{count}} files",
+      "downloads": "Downloads",
+      "noDownloads": "No finished downloads",
+      "downloadNumber": "#{{id}}"
+    },
+    "downloadFilter": {
+      "label": "Download state",
+      "any": "Any download",
+      "none": "Not downloaded",
+      "partial": "Partly downloaded",
+      "complete": "Downloaded",
+      "active": "In queue"
+    },
+    "filesOf": "{{done}} / {{total}}",
+    "filesComplete": "Every file downloaded",
+    "filesActive": "Downloading",
+    "select": {
+      "label": "Selection",
+      "row": "Select {{code}}",
+      "page": "Select this page",
+      "count_one": "{{formatted}} selected",
+      "count_other": "{{formatted}} selected",
+      "clear": "Clear",
+      "download": "Download",
+      "cap": "At most {{count}} works can be selected."
+    },
+    "request": {
+      "title_one": "Download {{formatted}} work",
+      "title_other": "Download {{formatted}} works",
+      "works": "Works to download",
+      "worksOf_one": "{{formatted}} of {{total}}",
+      "worksOf_other": "{{formatted}} of {{total}}",
+      "files": "Files",
+      "size": "Size",
+      "about": "about {{size}}",
+      "free": "Free space",
+      "pending": "Already in the queue",
+      "nothing": "Every selected work is downloaded already.",
+      "lowSpace": "This would leave less than {{size}} free. The server may refuse it.",
+      "submit": "Download",
+      "skippedTitle_one": "{{count}} work skipped",
+      "skippedTitle_other": "{{count}} works skipped"
     }
   },
   "imports": {
@@ -231,6 +287,121 @@
       "collapse": "Show one line"
     }
   },
+  "downloads": {
+    "title": "Downloads",
+    "pause": "Pause",
+    "resume": "Resume",
+    "pausedToast": "Queue paused",
+    "resumedToast": "Queue resumed",
+    "queuedWorks_one": "Queued {{count}} work",
+    "queuedWorks_other": "Queued {{count}} works",
+    "queuedNone": "Nothing was queued",
+    "state": {
+      "running": "Running",
+      "idle": "Idle",
+      "paused": "Paused",
+      "pausedWith": "Paused: {{reason}}",
+      "unavailable": "Unavailable"
+    },
+    "pauseReason": {
+      "manual": "by you",
+      "disk_space": "disk space low",
+      "mega_quota": "MEGA transfer quota",
+      "mega_unavailable": "MEGAcmd unavailable",
+      "mega_signed_out": "MEGA signed out"
+    },
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "canceled": "Canceled"
+    },
+    "errorCode": {
+      "link_removed": "Link removed",
+      "link_unavailable": "Link unavailable",
+      "mega_failed": "MEGAcmd failed",
+      "stalled": "Stalled"
+    },
+    "skipReason": {
+      "already_downloaded": "Already downloaded",
+      "already_queued": "Already in the queue",
+      "no_links": "No files"
+    },
+    "queue": {
+      "title": "Queue",
+      "running": "Running",
+      "ofConcurrency": "of {{count}}",
+      "queued": "Queued",
+      "pending": "To download",
+      "disk": "Disk",
+      "diskUsed": "{{used}} of {{total}} used · {{free}} free",
+      "minFree": "Keeps {{size}} free",
+      "diskUnknown": "The downloads folder cannot be read."
+    },
+    "active": {
+      "title": "Active",
+      "empty": "Nothing in the queue",
+      "expand": "Show files",
+      "collapse": "Hide files",
+      "progress": "Progress of {{code}}",
+      "files": "{{done}} / {{total}} files",
+      "bytes": "{{done}} of {{total}}"
+    },
+    "cancel": {
+      "action": "Cancel",
+      "title": "Cancel the download of {{code}}?",
+      "body": "Queued files are dropped and running files stop. Files already downloaded stay.",
+      "keep": "Keep",
+      "confirm": "Cancel download",
+      "done": "Canceled {{code}}"
+    },
+    "history": {
+      "title": "History",
+      "empty": "No finished downloads",
+      "finished": "Finished",
+      "code": "Code",
+      "work": "Title",
+      "status": "Status",
+      "files": "Files",
+      "size": "Size",
+      "duration": "Duration"
+    }
+  },
+  "downloadDetail": {
+    "title": "Download #{{id}}",
+    "back": "Back to downloads",
+    "notFound": "This download does not exist.",
+    "retry": "Retry",
+    "retried": "Queued the failed and canceled files again",
+    "work": "Work",
+    "folder": "Folder",
+    "created": "Requested",
+    "started": "Started",
+    "finished": "Finished",
+    "duration": "Duration",
+    "size": "Size",
+    "counts": {
+      "total": "Files",
+      "queued": "Queued",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "canceled": "Canceled"
+    },
+    "items": {
+      "title": "Files",
+      "position": "#",
+      "file": "File",
+      "size": "Size",
+      "status": "Status",
+      "attempts": "Attempts",
+      "error": "Error",
+      "message": "Message",
+      "expand": "Show the whole message",
+      "collapse": "Show one line"
+    }
+  },
   "mega": {
     "title": "MEGA",
     "refresh": "Check again",
@@ -259,7 +430,9 @@
     "signOut": "Sign out of MEGA",
     "signOutConfirmTitle": "Sign out of MEGA?",
     "signOutConfirmBody": "MEGAcmd forgets this session. Signing in again needs the password and, if the account uses one, a 2FA code.",
-    "signOutDone": "Signed out of MEGA"
+    "signOutDone": "Signed out of MEGA",
+    "signOutRunning_one": "{{count}} download is running. It stops, and the queue pauses until you resume it.",
+    "signOutRunning_other": "{{count}} downloads are running. They stop, and the queue pauses until you resume it."
   },
   "settings": {
     "title": "Settings",
@@ -294,6 +467,20 @@
       "thresholdInvalid": "Enter a whole number from 1 to 100.",
       "saved": "Settings saved"
     },
+    "downloads": {
+      "title": "Downloads",
+      "concurrency": "Concurrent downloads",
+      "concurrencyInvalid": "Enter a whole number from 1 to 8.",
+      "template": "Folder template",
+      "templateEmpty": "Enter a template.",
+      "variables": "Variables",
+      "insert": "Insert {{variable}}",
+      "preview": "Preview",
+      "minFree": "Minimum free space",
+      "minFreeInvalid": "Enter a number from 0 to 1024.",
+      "gb": "GB",
+      "saved": "Download settings saved"
+    },
     "about": {
       "title": "About",
       "version": "Version"
@@ -306,7 +493,7 @@
     "forbidden": "The server refused the request.",
     "not_found": "Not found.",
     "conflict": "The request conflicts with the current state.",
-    "import_running": "Another import is running. Wait for it to finish.",
+    "import_running": "An import is running. Try again when it finishes.",
     "payload_too_large": "The file is larger than the server accepts.",
     "unsupported_file": "This is not a workbook or legacy database.",
     "rate_limited": "Too many attempts. Try again later.",
@@ -327,6 +514,8 @@
     "empty_source": "The file has no rows, so nothing was removed.",
     "large_removal": "The import would remove too many works.",
     "canceled": "The import was canceled.",
-    "interrupted": "The server stopped during the import."
+    "interrupted": "The server stopped during the import.",
+    "downloads_unavailable": "Downloads are unavailable.",
+    "insufficient_storage": "There is not enough free disk space."
   }
 }

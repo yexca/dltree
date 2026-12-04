@@ -1,9 +1,12 @@
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { pageSelection, type Selection } from "@/features/works/selection";
 import type { SortOrder, WorkListItem, WorkSort } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatBytes, formatNumber, formatRelative, formatSaleDate } from "@/lib/format";
@@ -14,9 +17,9 @@ import { useNow } from "@/lib/hooks";
 // beside the detail drawer as well as on a phone.
 const col = {
   code: "hidden @md:table-cell",
-  type: "hidden @xl:table-cell",
+  type: "hidden @2xl:table-cell",
   saleDate: "hidden @3xl:table-cell",
-  files: "hidden @4xl:table-cell",
+  files: "hidden @xl:table-cell",
   updated: "hidden @5xl:table-cell",
 };
 
@@ -76,8 +79,11 @@ export function WorksTable({
   sort,
   order,
   selected,
+  selection,
   onSort,
   onSelect,
+  onToggle,
+  onTogglePage,
 }: {
   items: WorkListItem[] | undefined;
   loading: boolean;
@@ -85,17 +91,31 @@ export function WorksTable({
   sort: WorkSort;
   order: SortOrder;
   selected: string | null;
+  selection: Selection;
   onSort: (sort: WorkSort) => void;
   onSelect: (code: string) => void;
+  onToggle: (item: WorkListItem) => void;
+  onTogglePage: () => void;
 }) {
   const { t } = useTranslation();
   const now = useNow();
   const lng = locale();
+  const pageState = items ? pageSelection(selection, items) : "none";
   return (
     <div className="@container">
       <table className="w-full table-fixed border-collapse text-sm">
         <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
           <tr>
+            <th scope="col" className="w-10 py-2 pl-3 pr-0">
+              <Checkbox
+                checked={pageState === "all"}
+                indeterminate={pageState === "some"}
+                disabled={!items || items.length === 0}
+                onCheckedChange={onTogglePage}
+                aria-label={t("works.select.page")}
+                title={t("works.select.page")}
+              />
+            </th>
             <SortHeader
               label={t("works.columns.code")}
               sortKey="code"
@@ -117,7 +137,7 @@ export function WorksTable({
               {...{ sort, order, onSort }}
               className="w-28"
             />
-            <PlainHeader className={cn("w-16 text-right", col.files)}>{t("works.columns.files")}</PlainHeader>
+            <PlainHeader className={cn("w-24 text-right", col.files)}>{t("works.columns.files")}</PlainHeader>
             <SortHeader
               label={t("works.columns.updated")}
               sortKey="updated"
@@ -131,6 +151,9 @@ export function WorksTable({
           {items === undefined
             ? Array.from({ length: Math.min(pageSize, 12) }, (_, index) => (
                 <tr key={index} className="border-b last:border-b-0">
+                  <td className="py-3 pl-3 pr-0">
+                    <Skeleton className="h-5 w-5" />
+                  </td>
                   <td className={cn("px-3 py-3", col.code)}>
                     <Skeleton className="h-4 w-24" />
                   </td>
@@ -158,6 +181,8 @@ export function WorksTable({
             : items.map((work) => {
                 const byline = [work.circle, work.voiceActors.join(", ")].filter(Boolean).join(" · ");
                 const isSelected = work.code === selected;
+                const checked = selection.has(work.code);
+                const complete = work.linkCount > 0 && work.downloadedLinkCount >= work.linkCount;
                 return (
                   <tr
                     key={work.code}
@@ -172,10 +197,22 @@ export function WorksTable({
                     }}
                     className={cn(
                       "cursor-pointer border-b outline-none transition-colors last:border-b-0 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      checked && "bg-primary/5",
                       isSelected && "bg-accent/70 hover:bg-accent/70",
                       work.deleted && "text-muted-foreground",
                     )}
                   >
+                    <td
+                      className="py-2.5 pl-3 pr-0"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => onToggle(work)}
+                        aria-label={t("works.select.row", { code: work.code })}
+                      />
+                    </td>
                     <td className={cn("truncate px-3 py-2.5 font-mono text-[0.8125rem]", col.code)} title={work.code}>
                       {work.code}
                     </td>
@@ -205,7 +242,25 @@ export function WorksTable({
                     </td>
                     <td className="truncate px-3 py-2.5 text-right tabular">{formatBytes(work.sizeBytes, lng)}</td>
                     <td className={cn("px-3 py-2.5 text-right tabular", col.files)}>
-                      {formatNumber(work.linkCount, lng)}
+                      <span
+                        className={cn(
+                          "inline-flex items-center justify-end gap-1",
+                          work.downloadedLinkCount === 0 && !complete && "text-muted-foreground",
+                        )}
+                        title={
+                          work.downloadActive ? t("works.filesActive") : complete ? t("works.filesComplete") : undefined
+                        }
+                      >
+                        {work.downloadActive ? (
+                          <Spinner className="size-3.5 text-primary" />
+                        ) : complete ? (
+                          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                        ) : null}
+                        {t("works.filesOf", {
+                          done: formatNumber(work.downloadedLinkCount, lng),
+                          total: formatNumber(work.linkCount, lng),
+                        })}
+                      </span>
                     </td>
                     <td
                       className={cn("truncate px-3 py-2.5 text-right text-muted-foreground tabular", col.updated)}

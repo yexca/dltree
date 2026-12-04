@@ -1,4 +1,17 @@
-import { Cloud, FileUp, LayoutDashboard, Library, LogOut, Menu, Monitor, Moon, Settings, Sun } from "lucide-react";
+import {
+  Cloud,
+  Download,
+  FileUp,
+  LayoutDashboard,
+  Library,
+  LogOut,
+  Menu,
+  Monitor,
+  Moon,
+  Pause,
+  Settings,
+  Sun,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,10 +25,11 @@ import { Segmented } from "@/components/ui/segmented";
 import { Sheet } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useQueue } from "@/features/downloads/queue";
 import { isEditableTarget, requestSearchFocus } from "@/features/works/searchFocus";
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
-import { formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent } from "@/lib/format";
 import { locale } from "@/lib/i18n";
 
 type NavItem = { href: string; label: string; icon: ReactNode; match: (path: string) => boolean };
@@ -49,6 +63,35 @@ function ImportsIndicator() {
   );
 }
 
+/** The queued and running item count beside Downloads: a spinner while any runs, a pause icon while paused. */
+function DownloadsIndicator({ compact = false }: { compact?: boolean }) {
+  const { t } = useTranslation();
+  const { status } = useQueue();
+  if (!status) return null;
+  const count = status.running + status.queued;
+  if (count === 0 && !status.paused) return null;
+  const label = status.paused
+    ? t("shell.downloadsPaused", { count })
+    : t("shell.downloadsActive", { count, formatted: formatNumber(count, locale()) });
+  return (
+    <span
+      className={cn(
+        "flex items-center gap-1.5 text-xs font-medium text-muted-foreground tabular",
+        !compact && "ml-auto",
+      )}
+      title={label}
+    >
+      {status.paused ? (
+        <Pause className="size-3.5! text-warning" aria-hidden="true" />
+      ) : status.running > 0 ? (
+        <Spinner className="size-3.5 text-primary" />
+      ) : null}
+      {count > 0 ? formatNumber(count, locale()) : null}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useTranslation();
   const pathname = usePathname();
@@ -62,6 +105,12 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     { href: "/", label: t("nav.overview"), icon: <LayoutDashboard />, match: (path) => path === "/" },
     { href: "/works", label: t("nav.works"), icon: <Library />, match: (path) => path.startsWith("/works") },
     { href: "/imports", label: t("nav.imports"), icon: <FileUp />, match: (path) => path.startsWith("/imports") },
+    {
+      href: "/downloads",
+      label: t("nav.downloads"),
+      icon: <Download />,
+      match: (path) => path.startsWith("/downloads"),
+    },
     { href: "/mega", label: t("nav.mega"), icon: <Cloud />, match: (path) => path.startsWith("/mega") },
     { href: "/settings", label: t("nav.settings"), icon: <Settings />, match: (path) => path.startsWith("/settings") },
   ];
@@ -96,6 +145,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               {item.icon}
               <span className="truncate">{item.label}</span>
               {item.href === "/imports" ? <ImportsIndicator /> : null}
+              {item.href === "/downloads" ? <DownloadsIndicator /> : null}
             </Link>
           );
         })}
@@ -173,8 +223,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <Menu className="size-5!" />
         </Button>
         <Wordmark className="text-lg" />
-        <div className="ml-auto pr-2">
+        <div className="ml-auto flex items-center gap-1 pr-2">
           <MobileJobIndicator />
+          <MobileDownloadsIndicator />
         </div>
       </div>
       <Sheet
@@ -188,6 +239,24 @@ export function Shell({ children }: { children: ReactNode }) {
       </Sheet>
       <main className="px-4 py-5 sm:px-6 lg:ml-60 lg:px-8 lg:py-6">{children}</main>
     </div>
+  );
+}
+
+/** The queue count on the narrow top bar, where the sidebar is hidden. */
+function MobileDownloadsIndicator() {
+  const { t } = useTranslation();
+  const { status } = useQueue();
+  if (!status || status.running + status.queued === 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => navigate("/downloads")}
+      aria-label={t("nav.downloads")}
+      className="flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-muted"
+    >
+      <Download className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      <DownloadsIndicator compact />
+    </button>
   );
 }
 

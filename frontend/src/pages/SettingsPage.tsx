@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSession } from "@/app/session";
@@ -16,11 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { useQueue } from "@/features/downloads/queue";
 import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
 import { formatDateTime, formatRelative } from "@/lib/format";
-import { useNow, useQuery } from "@/lib/hooks";
+import { useDebounced, useNow, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 export function SettingsPage() {
@@ -32,6 +33,7 @@ export function SettingsPage() {
       <div className="space-y-5">
         <WorkIndexCard />
         <ImportSettingsCard />
+        <DownloadSettingsCard />
         <Card>
           <CardHeader>
             <CardTitle>{t("settings.about.title")}</CardTitle>
@@ -355,6 +357,212 @@ function ImportSettingsCard() {
             </Field>
             {error ? <Notice tone="error">{errorText(error)}</Notice> : null}
             <Button type="submit" disabled={!settings.data || pending || value === String(stored)}>
+              {pending ? <Spinner /> : null}
+              {t("common.save")}
+            </Button>
+          </form>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const templateVariables = ["code", "title", "circle", "voice_actor", "work_type", "sale_date", "sale_year"] as const;
+
+const MB_PER_GB = 1024;
+
+/** Stored megabytes as the gigabytes the form shows: "10", "0.5". */
+function gigabytes(mb: number) {
+  return String(Number((mb / MB_PER_GB).toFixed(2)));
+}
+
+function DownloadSettingsCard() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const errorText = useErrorText();
+  const queue = useQueue();
+  const settings = useQuery("settings", (signal) => api.settings(signal));
+  const stored = settings.data?.download;
+  const [concurrency, setConcurrency] = useState("");
+  const [template, setTemplate] = useState("");
+  const [minFree, setMinFree] = useState("");
+  const [invalid, setInvalid] = useState<{ concurrency?: boolean; minFree?: boolean }>({});
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const templateRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!stored) return;
+    setConcurrency(String(stored.concurrency));
+    setTemplate(stored.folderTemplate);
+    setMinFree(gigabytes(stored.minFreeMB));
+  }, [stored]);
+
+  const debounced = useDebounced(template, 250);
+  const preview = useQuery(debounced ? `folder-preview:${debounced}` : null, (signal) =>
+    api.folderPreview({ template: debounced }, signal),
+  );
+
+  const insert = (variable: string) => {
+    const input = templateRef.current;
+    const token = `{${variable}}`;
+    const start = input?.selectionStart ?? template.length;
+    const end = input?.selectionEnd ?? template.length;
+    setTemplate(template.slice(0, start) + token + template.slice(end));
+    caret.current = start + token.length;
+  };
+
+  // After an insert renders, put the caret right after the inserted variable.
+  const caret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const input = templateRef.current;
+    if (caret.current === null || !input) return;
+    input.focus();
+    input.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [template]);
+
+  const dirty =
+    stored !== undefined &&
+    (concurrency !== String(stored.concurrency) ||
+      template !== stored.folderTemplate ||
+      minFree !== gigabytes(stored.minFreeMB));
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const count = Number(concurrency);
+    const gb = Number(minFree);
+    const next = {
+      concurrency: !/^\d+$/.test(concurrency.trim()) || count < 1 || count > 8,
+      minFree: minFree.trim() === "" || !Number.isFinite(gb) || gb < 0 || gb > 1024,
+    };
+    setInvalid(next);
+    if (next.concurrency || next.minFree) return;
+    setPending(true);
+    setError(null);
+    try {
+      const saved = await api.saveSettings({
+        download: { concurrency: count, folderTemplate: template, minFreeMB: Math.round(gb * MB_PER_GB) },
+      });
+      setConcurrency(String(saved.download.concurrency));
+      setTemplate(saved.download.folderTemplate);
+      setMinFree(gigabytes(saved.download.minFreeMB));
+      toast.success(t("settings.downloads.saved"));
+      settings.reload();
+      queue.refresh();
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const previewProblem = template === "" ? t("settings.downloads.templateEmpty") : null;
+  const previewError = !preview.loading && preview.error ? errorText(preview.error) : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("settings.downloads.title")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {settings.error && !settings.data ? (
+          <ErrorCard error={settings.error} onRetry={settings.reload} />
+        ) : (
+          <form onSubmit={submit} noValidate className="space-y-4">
+            <fieldset disabled={!settings.data || pending} className="space-y-4">
+              <Field
+                label={t("settings.downloads.concurrency")}
+                error={invalid.concurrency ? t("settings.downloads.concurrencyInvalid") : null}
+              >
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={concurrency}
+                  aria-invalid={invalid.concurrency}
+                  onChange={(event) => {
+                    setConcurrency(event.target.value);
+                    setInvalid((current) => ({ ...current, concurrency: false }));
+                  }}
+                  className="w-24 text-right tabular"
+                />
+              </Field>
+              <div className="grid gap-1.5 text-sm">
+                <label htmlFor="folder-template" className="font-medium">
+                  {t("settings.downloads.template")}
+                </label>
+                <Input
+                  id="folder-template"
+                  ref={templateRef}
+                  value={template}
+                  maxLength={200}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-invalid={Boolean(previewProblem ?? previewError)}
+                  aria-describedby="folder-template-preview"
+                  onChange={(event) => setTemplate(event.target.value)}
+                  className="w-full font-mono"
+                />
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("settings.downloads.variables")}>
+                  {templateVariables.map((variable) => (
+                    <button
+                      key={variable}
+                      type="button"
+                      onClick={() => insert(variable)}
+                      title={t("settings.downloads.insert", { variable: `{${variable}}` })}
+                      className="rounded-[var(--badge-radius)] border bg-muted/50 px-2 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      {`{${variable}}`}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  id="folder-template-preview"
+                  aria-live="polite"
+                  className="flex min-h-9 items-center gap-2 rounded-[var(--control-radius)] border border-dashed px-3 py-1.5"
+                >
+                  <span className="shrink-0 text-xs text-muted-foreground">{t("settings.downloads.preview")}</span>
+                  {previewProblem || previewError ? (
+                    <span className="min-w-0 text-xs text-error-foreground" role="alert">
+                      {previewProblem ?? previewError}
+                    </span>
+                  ) : preview.data && debounced === template ? (
+                    <span className="min-w-0 truncate font-mono text-[0.8125rem]" title={preview.data.folder}>
+                      {preview.data.folder}
+                    </span>
+                  ) : (
+                    <Spinner className="size-3.5 text-muted-foreground" />
+                  )}
+                </div>
+              </div>
+              <Field
+                label={t("settings.downloads.minFree")}
+                error={invalid.minFree ? t("settings.downloads.minFreeInvalid") : null}
+              >
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={1024}
+                    step="any"
+                    value={minFree}
+                    aria-invalid={invalid.minFree}
+                    onChange={(event) => {
+                      setMinFree(event.target.value);
+                      setInvalid((current) => ({ ...current, minFree: false }));
+                    }}
+                    className="w-24 text-right tabular"
+                  />
+                  <span className="text-sm text-muted-foreground">{t("settings.downloads.gb")}</span>
+                </div>
+              </Field>
+            </fieldset>
+            {error ? <Notice tone="error">{errorText(error)}</Notice> : null}
+            <Button type="submit" disabled={!settings.data || pending || !dirty}>
               {pending ? <Spinner /> : null}
               {t("common.save")}
             </Button>

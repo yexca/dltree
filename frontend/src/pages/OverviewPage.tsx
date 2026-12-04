@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueueStateBadge } from "@/features/downloads/labels";
 import { ImportStatusBadge, resultCounts, useImportLabels } from "@/features/imports/labels";
 import { MegaStatusBadge } from "@/features/mega";
 import { api, type ImportSummary, type Overview } from "@/lib/api";
@@ -31,8 +32,9 @@ export function OverviewPage() {
           <StatTiles data={data} />
           {data ? <LastImportCard summary={data.lastImport} /> : <Skeleton className="h-28 w-full rounded-lg" />}
           <div className="grid gap-5 md:grid-cols-2">
+            <DownloadsCard data={data} />
             <MegaCard />
-            <WorkIndexCard data={data} />
+            <WorkIndexCard data={data} className="md:col-span-2" />
           </div>
         </div>
       )}
@@ -156,6 +158,45 @@ function LastImportCard({ summary }: { summary: ImportSummary | null }) {
   );
 }
 
+function DownloadsCard({ data }: { data: Overview | undefined }) {
+  const { t } = useTranslation();
+  const lng = locale();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("overview.downloads")}</CardTitle>
+        <CardLink href="/downloads">{t("overview.manage")}</CardLink>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {data ? (
+          <>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <QueueStateBadge status={data.downloads} />
+              <span className="text-sm text-muted-foreground tabular">
+                {t("overview.downloadsCounts", {
+                  running: formatNumber(data.downloads.running, lng),
+                  queued: formatNumber(data.downloads.queued, lng),
+                })}
+              </span>
+            </div>
+            <div className="text-sm tabular">
+              {t("overview.downloadedFiles", {
+                done: formatNumber(data.links.downloaded, lng),
+                total: formatNumber(data.links.active, lng),
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <Skeleton className="h-6 w-40" />
+            <Skeleton className="h-4 w-48" />
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function MegaCard() {
   const { t } = useTranslation();
   const status = useQuery("mega-status", (signal) => api.megaStatus(false, signal));
@@ -178,11 +219,11 @@ function MegaCard() {
   );
 }
 
-function WorkIndexCard({ data }: { data: Overview | undefined }) {
+function WorkIndexCard({ data, className }: { data: Overview | undefined; className?: string }) {
   const { t } = useTranslation();
   const access = data?.workIndex;
   return (
-    <Card>
+    <Card className={className}>
       <CardHeader>
         <CardTitle>{t("overview.workIndex")}</CardTitle>
         <CardLink href="/settings">{t("overview.manage")}</CardLink>

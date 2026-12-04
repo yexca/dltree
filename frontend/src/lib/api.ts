@@ -7,10 +7,11 @@ export type Session = { authRequired: boolean; authenticated: boolean; version: 
 
 export type Overview = {
   works: { active: number; removed: number };
-  links: { active: number; activeBytes: number };
+  links: { active: number; activeBytes: number; downloaded: number };
   index: { revision: number; entryCount: number; updatedAt: string | null };
   lastImport: ImportSummary | null;
   workIndex: { tokenRequired: boolean; tokenCount: number; envToken: boolean };
+  downloads: { running: number; queued: number; paused: boolean; pauseReason: PauseReason | null };
 };
 
 export type Paged<T> = { items: T[]; total: number; page: number; pageSize: number };
@@ -18,6 +19,7 @@ export type Paged<T> = { items: T[]; total: number; page: number; pageSize: numb
 export type WorkStatus = "active" | "removed" | "all";
 export type WorkSort = "code" | "title" | "circle" | "saleDate" | "size" | "updated";
 export type SortOrder = "asc" | "desc";
+export type WorkDownloadFilter = "none" | "partial" | "complete" | "active";
 
 export type WorkListItem = {
   code: string;
@@ -29,6 +31,8 @@ export type WorkListItem = {
   sizeBytes: number | null;
   linkCount: number;
   linkBytes: number;
+  downloadedLinkCount: number;
+  downloadActive: boolean;
   deleted: boolean;
   updatedAt: string;
 };
@@ -39,6 +43,7 @@ export type WorkListQuery = {
   type?: string;
   circle?: string;
   voiceActor?: string;
+  download?: WorkDownloadFilter;
   sort?: WorkSort;
   order?: SortOrder;
   page?: number;
@@ -56,6 +61,8 @@ export type WorkLink = {
   fileName: string | null;
   sizeBytes: number | null;
   url: string;
+  downloadedAt: string | null;
+  activeDownload: { downloadId: number; itemId: number; status: "queued" | "running"; doneBytes: number } | null;
 };
 
 export type WorkDetail = {
@@ -73,6 +80,7 @@ export type WorkDetail = {
   sizeBytes: number | null;
   linkCount: number;
   linkBytes: number;
+  downloadedLinkCount: number;
   deleted: boolean;
   deletedAt: string | null;
   firstImportId: number | null;
@@ -142,7 +150,7 @@ export type Job = {
   finishedAt: string | null;
 };
 
-export type MegaCommand = "whoami" | "login" | "logout" | "df" | "version" | "get";
+export type MegaCommand = "whoami" | "login" | "logout" | "df" | "version" | "get" | "transfers";
 
 export type MegaStatus = {
   installed: boolean;
@@ -155,7 +163,76 @@ export type MegaStatus = {
   message: string | null;
 };
 
-export type Settings = { import: { largeRemovalThresholdPercent: number } };
+export type DownloadSettings = { concurrency: number; folderTemplate: string; minFreeMB: number };
+
+export type Settings = { import: { largeRemovalThresholdPercent: number }; download: DownloadSettings };
+
+/** `PUT /api/settings`: a section left out keeps its stored values. */
+export type SettingsUpdate = Partial<Settings>;
+
+export type PauseReason = "manual" | "disk_space" | "mega_quota" | "mega_unavailable" | "mega_signed_out";
+
+export type QueueStatus = {
+  available: boolean;
+  message: string | null;
+  paused: boolean;
+  pauseReason: PauseReason | null;
+  concurrency: number;
+  running: number;
+  queued: number;
+  pendingBytes: number;
+  disk: { freeBytes: number; totalBytes: number; minFreeBytes: number } | null;
+};
+
+export type DownloadStatus = "queued" | "running" | "completed" | "failed" | "canceled";
+export type DownloadErrorCode = "link_removed" | "link_unavailable" | "mega_failed" | "stalled";
+
+export type DownloadCounts = Record<"total" | DownloadStatus, number>;
+
+export type DownloadSummary = {
+  id: number;
+  workCode: string;
+  workTitle: string | null;
+  folder: string;
+  status: DownloadStatus;
+  counts: DownloadCounts;
+  totalBytes: number;
+  doneBytes: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type DownloadItem = {
+  id: number;
+  linkId: number;
+  position: number;
+  fileName: string | null;
+  sizeBytes: number | null;
+  status: DownloadStatus;
+  doneBytes: number;
+  attempts: number;
+  exitCode: number | null;
+  errorCode: DownloadErrorCode | string | null;
+  message: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+};
+
+export type Download = DownloadSummary & { items: DownloadItem[] };
+
+export type DownloadView = "active" | "history";
+
+export type DownloadListQuery = { view?: DownloadView; work?: string; page?: number; pageSize?: number };
+
+export type DownloadRequest = { works: { code: string; linkIds: number[] | null }[] };
+
+export type SkipReason = "already_downloaded" | "already_queued" | "no_links";
+
+export type DownloadRequestResult = {
+  downloads: DownloadSummary[];
+  skipped: { code: string; reason: SkipReason | string }[];
+};
 
 export type ApiToken = { id: number; name: string; hint: string; createdAt: string; lastUsedAt: string | null };
 
@@ -190,6 +267,7 @@ const statusCodes: Record<number, string> = {
   429: "rate_limited",
   503: "unavailable",
   504: "timeout",
+  507: "insufficient_storage",
 };
 
 function parseRetryAfter(value: string | null): number | null {
@@ -238,7 +316,14 @@ export function apiErrorFromFailure(error: unknown): ApiError {
  * as MEGAcmd's refusal or "would remove N of M works". Others show the
  * translated text for the code.
  */
-const detailCodes = new Set(["invalid_request", "mega_login_failed", "large_removal", "missing_columns"]);
+const detailCodes = new Set([
+  "invalid_request",
+  "mega_login_failed",
+  "large_removal",
+  "missing_columns",
+  "insufficient_storage",
+  "downloads_unavailable",
+]);
 
 /** Codes with their own translated message under `errors.<code>`. */
 export const knownErrorCodes = [
@@ -267,6 +352,8 @@ export const knownErrorCodes = [
   "large_removal",
   "canceled",
   "interrupted",
+  "downloads_unavailable",
+  "insufficient_storage",
 ] as const;
 
 export type KnownErrorCode = (typeof knownErrorCodes)[number];
@@ -398,7 +485,20 @@ export const api = {
   megaLogout: () => request<MegaStatus>("/api/mega/logout", { method: "POST" }),
 
   settings: (signal?: AbortSignal) => request<Settings>("/api/settings", { signal }),
-  saveSettings: (settings: Settings) => request<Settings>("/api/settings", { method: "PUT", body: settings }),
+  saveSettings: (settings: SettingsUpdate) => request<Settings>("/api/settings", { method: "PUT", body: settings }),
+
+  downloadQueue: (signal?: AbortSignal) => request<QueueStatus>("/api/downloads/queue", { signal }),
+  setQueuePaused: (paused: boolean) =>
+    request<QueueStatus>("/api/downloads/queue", { method: "PUT", body: { paused } }),
+  downloads: (query: DownloadListQuery, signal?: AbortSignal) =>
+    request<Paged<DownloadSummary>>("/api/downloads", { query, signal }),
+  download: (id: number, signal?: AbortSignal) => request<Download>(`/api/downloads/${id}`, { signal }),
+  requestDownloads: (body: DownloadRequest) =>
+    request<DownloadRequestResult>("/api/downloads", { method: "POST", body }),
+  cancelDownload: (id: number) => request<Download>(`/api/downloads/${id}/cancel`, { method: "POST" }),
+  retryDownload: (id: number) => request<Download>(`/api/downloads/${id}/retry`, { method: "POST" }),
+  folderPreview: (query: { template?: string; code?: string }, signal?: AbortSignal) =>
+    request<{ folder: string }>("/api/downloads/folder-preview", { query, signal }),
 
   tokens: (signal?: AbortSignal) => request<{ items: ApiToken[]; envToken: boolean }>("/api/tokens", { signal }),
   createToken: (name: string) =>
