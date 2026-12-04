@@ -39,9 +39,11 @@ obtain content; metadata beyond the display fields; writes of any kind.
   reverse proxy that strips the prefix ([Deployment](deployment.md#reaching-dltree-from-kikoto)).
 - Times are RFC 3339 in UTC, such as `2026-01-01T00:00:00Z`.
 - No redirects.
-- Optional extra: `GET` responses carry an `ETag`, and a matching
-  `If-None-Match` gets `304 Not Modified` with no body. Kikoto's client does
-  not send `If-None-Match` today, so nothing depends on it.
+- Optional extra: `GET` responses may carry an `ETag` and answer a matching
+  `If-None-Match` with `304 Not Modified`. DLTree v1 sends neither (responses
+  carry `Cache-Control: no-store`), and Kikoto's client does not send
+  `If-None-Match`, so nothing depends on it.
+- `GET` endpoints also answer `HEAD`.
 
 ### Authentication
 
@@ -53,7 +55,11 @@ requests are accepted.
 
 DLTree compares the SHA-256 of the presented token with `api_tokens.token_hash`
 (and with the hash of the environment token) in constant time, and updates
-`last_used_at` at most once a minute per token.
+`last_used_at` at most once a minute per token, off the request path with a
+2-second timeout; a failed update never fails the request. The scheme name
+`Bearer` is matched without case. With no token configured, a request that
+sends one anyway is accepted. Authentication runs before routing, so an
+unknown path without a valid token is `401`, not `404`.
 
 ## Codes
 
@@ -143,9 +149,11 @@ DLTree implementation:
   Changes: `WHERE changed_revision > :since AND code > :after ORDER BY code LIMIT :limit + 1`.
   The extra row decides whether `nextCursor` is set.
 - Stop a page early when its body would pass 4 MiB, so no response nears the
-  8 MiB a client may refuse.
-- `ETag`: `"wi1-<revision>-<hash of the normalized query>"` on `/entries`, and
-  `"wi1-<revision>-<entryCount>"` on `/health`.
+  8 MiB a client may refuse. A page always holds at least one entry, so a
+  single entry above 4 MiB is sent alone.
+- `limit` and `since` are base-10 integers; `since` below `0`, or a value that
+  does not parse, is `400 invalid_request`. An empty parameter counts as
+  absent.
 
 ## `POST /work-index/v1/lookup`
 
@@ -154,8 +162,10 @@ DLTree implementation:
 ```
 
 1 to 200 codes; an empty or missing `codes` list, or more than 200, is
-`400 invalid_request`. Duplicates, compared without case, are answered once,
-under the spelling first sent.
+`400 invalid_request`. So is a body above 64 KiB, a body with fields other
+than `codes`, or trailing data. Codes are matched as sent (not trimmed), with
+`code = ? COLLATE NOCASE`, which folds ASCII letters only. Duplicates, compared
+without case, are answered once, under the spelling first sent.
 
 ```json
 {
@@ -195,7 +205,7 @@ Every non-2xx response, except `304`, has this body:
 | 409 | `revision_changed` | The list changed during paging; start again. |
 | 410 | `since_expired` | `since` cannot be answered; take a snapshot. |
 | 429 | `rate_limited` | Slow down; `Retry-After` gives seconds. DLTree v1 never sends it. |
-| 503 | `unavailable` | The database is not ready (startup, migration). `Retry-After` may be set. |
+| 503 | `unavailable` | The database cannot be read (startup, migration, any query failure; DLTree never answers `500`). `Retry-After` may be set. |
 
 `message` is for logs. It never contains paths, tokens, or download links.
 
