@@ -1,0 +1,2 @@
+[2026-12-04_07-29-04.849550 cmd ERR  Invalid argument: x]
+[2026-12-04_07-29-04.849597 cmd ERR        get [-m] [-q] [--ignore-quota-warn] [--use-pcre] [--password=PASSWORD] exportedlink|remotepath [localpath]]

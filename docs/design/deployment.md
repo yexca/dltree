@@ -73,6 +73,14 @@ What DLTree relies on (MEGAcmd 2.7.1; `observed` came from the image,
 | server unreachable | `Unable to connect to service: ...`, `Please ensure mega-cmd-server is running`, `MEGAcmd Server is not responding` | | source |
 | `mega-get --help` | `get [-m] [-q] [--ignore-quota-warn] [--use-pcre] [--password=PASSWORD] exportedlink\|remotepath [localpath]`; a file whose destination exists with the same contents is not downloaded again, one with other contents gets a ` (NUM)` name | 0 | observed |
 | `mega-transfers --help` | `transfers [-c TAG\|-a] \| [-r TAG\|-a] \| [-p TAG\|-a] [--only-downloads \| --only-uploads] [SHOWOPTIONS]`, with `--output-cols=`, `--col-separator=`, `--show-completed`, `--limit=N` | 0 | observed |
+| `mega-get -- <link to nothing> <dir>` | stderr `[<time> cmd ERR  Failed to get public node: Not found]` | 9 | observed |
+| `mega-get -- <link with a short key> <dir>` | `Failed to get public node: Invalid argument`, `The link provided might be incorrect: <url>` | 2 | observed |
+| `mega-get`, a word that is not a link, signed out | `Not logged in.` (MEGAcmd reads it as a cloud path) | 57 | observed |
+| `mega-get`, transfer quota used up | `Transfer not started. Transfer quota exceeded. ...` on stdout; a transfer already running waits instead and the client prints the notice on stderr | 17 | source |
+| `mega-get`, success | `Download finished: <path>` | 0 | source |
+| `mega-transfers`, nothing queued | one empty line | 0 | observed |
+| `mega-transfers --only-downloads -c -a` | `Download transfers cancelled successfully.` | 0 | observed |
+| `mega-transfers -c <unknown tag>` | `Could not find transfer with tag: <tag>` | 53 | observed |
 
 DLTree calls `mega-login [--auth-code=NNNNNN] -- <email> <password>`: `--`
 ends MEGAcmd's options, so a password that starts with `-` stays a password.
@@ -83,18 +91,35 @@ again. A password that starts with `"` or `'`, or contains both a space and a
 through the interactive shell instead (`docker compose exec -it dltree
 mega-cmd`, then `login <email>`, which prompts for the password).
 Commands run with an empty stdin, a 60-second timeout, and at most 16 KiB of
-each output stream kept. The test fixtures in
-`backend/internal/mega/testdata/` hold these outputs.
+each output stream kept, each in a process group of its own: the `mega-*`
+script runs `mega-exec` as a child, so a timeout or cancel kills the group.
+The test fixtures in `backend/internal/mega/testdata/` hold these outputs.
 
-Downloads call `mega-get <url> <staging dir>` with no timeout (the scheduler's
-stall check ends a stuck one) and keep the last 16 KiB of its output, with the
-URL removed before anything is stored or logged. They call
-`mega-transfers --only-downloads` with `--output-cols` and `--col-separator` to
-find a transfer by destination, and `-c <tag>` or `-c -a` to cancel. A staging
-directory is `$DLTREE_DOWNLOADS_DIR/.dltree-partial/<item id>`, so the only
-character MEGAcmd's quoting cannot carry is a `"` in `DLTREE_DOWNLOADS_DIR`;
-downloads are unavailable then. [Downloads](downloads.md#megacmd-facts-to-confirm)
-lists what remains to observe about these two commands.
+Downloads call `mega-get -- <url> <staging dir>` with no timeout (the
+scheduler's stall check ends a stuck one) and keep the last 16 KiB of its
+output, with the URL and the staging path removed before anything is stored
+or logged. A URL MEGAcmd would not take as a public link never reaches it.
+They call `mega-transfers --only-downloads --limit=100000
+--output-cols=TAG,DESTINYPATH --col-separator=|` to find a transfer by
+destination, and `-c <tag>` or `-c -a` to cancel. A staging directory is
+`$DLTREE_DOWNLOADS_DIR/.dltree-partial/<item id>`, so the only character
+MEGAcmd's quoting cannot carry is a `"` in `DLTREE_DOWNLOADS_DIR`; downloads
+are unavailable then. [Downloads](downloads.md#megacmd-facts-to-confirm)
+lists the facts these rest on and the ones a real link must still settle.
+
+### Fake MEGAcmd
+
+`backend/internal/mega/testdata/fake-megacmd/` holds bash `mega-*` scripts
+that stand in for MEGAcmd without a network: a link names the file size and
+what goes wrong (`size-50000000-slow`, `gone`, `quota`, ...), transfers
+outlive their `mega-get` clients, and `mega-transfers` lists and cancels them.
+Its README describes it. To run the image against it:
+
+```bash
+docker run --rm -p 127.0.0.1:7648:7648 \
+  -v "$PWD/backend/internal/mega/testdata/fake-megacmd:/fake-megacmd:ro" \
+  -e DLTREE_MEGACMD_DIR=/fake-megacmd dltree:local
+```
 
 ## Compose
 

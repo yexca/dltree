@@ -91,6 +91,7 @@ func (c *Client) run(ctx context.Context, name string, args ...string) (result, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = waitDelay
+	ownProcessGroup(cmd)
 
 	start := time.Now()
 	err := cmd.Run()

@@ -92,7 +92,7 @@ queue is not paused and fewer than `download.concurrency` items run.
    download `running` and its `started_at` if unset.
 4. Create an empty staging directory
    `$DLTREE_DOWNLOADS_DIR/.dltree-partial/<item id>/` and run
-   `mega-get <url> <staging dir>` (blocking, no `-q`). Each item has its own
+   `mega-get -- <url> <staging dir>` (blocking, no `-q`). Each item has its own
    staging directory, so a running transfer is found by its destination, a
    half-written file never lands in the work's folder, and MEGAcmd's
    argument quoting never sees the template's characters.
@@ -116,11 +116,21 @@ queue is not paused and fewer than `download.concurrency` items run.
 "Stop it" means: end the `mega-get` client, then cancel the server-side
 transfer, because MEGAcmd's server keeps a transfer running when its client
 goes away. The transfer is the one whose destination is the item's staging
-directory (`mega-transfers --only-downloads`, then `-c <tag>`). Every
-outcome deletes the staging directory.
+directory (`mega-transfers --only-downloads --limit=100000
+--output-cols=TAG,DESTINYPATH --col-separator=|`, then `-c <tag>`; without
+`--limit` MEGAcmd lists only ten transfers). Every outcome deletes the staging
+directory.
+
+A transfer that runs into the transfer quota does not end `mega-get`: the SDK
+keeps it waiting until the quota comes back, which takes hours, and MEGAcmd
+prints its `Transfer quota exceeded.` notice. `mega.Client.Get` watches the
+output for that notice, ends the client, cancels the transfer, and reports
+the quota, so the item goes back to `queued` instead of running into the stall
+check. A `mega-get` started during the wait exits 17 at once.
 
 An item's `message` is MEGAcmd's text cut to 1,000 characters, with the URL
-and its key removed. It never carries a path.
+and its key removed, and without progress bars. It never carries a path: a
+file in the staging directory keeps only its name.
 
 ### Moving Into Place
 
@@ -205,22 +215,90 @@ the writer; `mega-get` runs outside any transaction.
 
 ## MEGAcmd Facts To Confirm
 
-The rules above rest on these; the [v2 tasks](tasks-v2.md) confirm them in the
-image (by reading MEGAcmd's source where a real link is needed) and correct
-this page where they differ:
+The rules above rest on these facts about MEGAcmd 2.7.1. `observed` ones were
+seen in the image with made-up links (never signed in, never downloading a
+real file); `source` ones come from MEGAcmd's source at tag `2.7.1_Linux`
+(`src/megacmdexecuter.cpp`, `src/listeners.cpp`,
+`src/client/megacmdclient.cpp`, `src/megacmdcommonutils.cpp`) and the SDK it
+pins (`src/megaapi_impl.cpp`, `src/transferslot.cpp`, `src/megaclient.cpp`).
+The outputs are fixtures in `backend/internal/mega/testdata/`.
 
-- Killing a blocking `mega-get` client leaves its transfer running in the
-  server; `mega-transfers --only-downloads --output-cols=TAG,DESTINYPATH
-  --col-separator=<sep>` lists it with the staging directory as destination;
-  `-c <tag>` cancels it.
-- The file being written grows in the destination directory (under a
-  temporary name) as data arrives, so staged bytes measure progress. If it is
-  preallocated instead, progress and the stall check use the `PROGRESS` column
-  of `mega-transfers`.
-- Exit codes and messages for: success, quota exceeded, a removed link, a
-  wrong key, a malformed link, and an unreachable server.
-- Several blocking `mega-get` runs proceed in parallel, and `mega-whoami`
-  answers while they run.
-- A public link downloads without a MEGA sign-in. DLTree does not require one;
-  a signed-in account brings its own transfer quota.
-- Whether `mega-logout` cancels running transfers.
+- `observed`: `mega-get -- <url> <dir>` takes `--` as the end of options and
+  then the link and the directory; without it a link that starts with `-` is
+  read as a flag (exit 51).
+- `observed`: a well-formed link to nothing (`https://mega.nz/file/<8>#<43>`,
+  an old-style `#!` link, a link without a key, a malformed handle) answers
+  `Failed to get public node: Not found`, exit 9; a folder link to nothing
+  answers `Failed to access folder link <url>: Not found`, exit 9, with the
+  URL in the text. A key of the wrong length answers `Failed to get public
+  node: Invalid argument` and `The link provided might be incorrect: <url>`,
+  exit 2.
+- `observed`: a word MEGAcmd does not take for a link (it must start with
+  `http` and hold `#`, `/file/`, or `/folder/`) is a path in the account's
+  cloud drive: signed out it answers `Not logged in.`, exit 57; signed in it
+  would download from the account. `Get` refuses such a URL as
+  `link_unavailable` without running anything.
+- `observed`: a destination whose parent does not exist answers
+  `<parent>/ is not a valid Download Folder`, exit 55.
+- `observed`: with nothing queued, `mega-transfers` (with or without
+  `--only-downloads`, `--output-cols`, `--col-separator`, `--limit`) prints
+  one empty line, exit 0. `-c -a --only-downloads` prints
+  `Download transfers cancelled successfully.`, exit 0; `-c <unknown tag>`
+  prints `Could not find transfer with tag: <tag>`, exit 53.
+- `source`: listing with `--col-separator` prints a header line of the chosen
+  columns, then one row per transfer; `DESTINYPATH` is the destination
+  directory plus the file name. At most `--limit` transfers are listed
+  (default 10, then ` ...  Showing first N transfers ...`), and a
+  `DOWNLOADS ARE PAUSED` line may come first. `-c <tag>` prints
+  `Transfer <tag> cancelled successfully.`.
+- `source`: killing a blocking `mega-get` client leaves its transfer running:
+  the server's command thread waits for the transfer, and only `mega-cat`
+  cancels on a client that went away. Each `mega-*` command is a bash script
+  that runs `mega-exec` as a child, so DLTree kills the script's whole process
+  group; `mega-exec` starts the server with `setsid`, so the server is never
+  in that group.
+- `source`: a client killed while MEGAcmd still resolves the link (before the
+  transfer starts) leaves the server to start the transfer afterwards, when
+  `CancelDownloadTo` may already have found nothing. The staging directory is
+  gone by then. Open: whether the SDK then fails the transfer or recreates the
+  directory; integration should cancel a transfer in its first second.
+- `source`: the SDK downloads to `<destination>/.getxfer.<pid>.<n>.mega` and
+  renames it at the end. It is not preallocated: chunks are written at their
+  offsets as they arrive, so the file grows (its size can run ahead of the
+  bytes received by the chunks in flight). Staged bytes measure progress.
+- `source`: exit codes are the absolute value of the SDK or MEGAcmd error
+  code: success 0 (`Download finished: <path>` on stdout, progress bars on
+  stderr); quota 17; removed link 9; taken-down link 16 (or 6 with
+  `Failed to get public node`); missing key 13 with `The key is missing or
+  wrong`; wrong key `Key not valid <url>`, then the whole file downloads and
+  fails with 14 (`Invalid key/Decryption error`); a transfer canceled under a
+  waiting client 13 with `Download failed. error code: Incomplete`; a
+  temporary API error such as 3 (`Request failed, retrying`) is not about the
+  link. An unreachable server prints `Unable to connect to service` or
+  `Please ensure mega-cmd-server is running`.
+- `source`: transfer quota. A `mega-get` started while the SDK waits for quota
+  prints `Transfer not started. Transfer quota exceeded. ...` on stdout and
+  exits 17. A running transfer that hits the quota does not end its
+  `mega-get`: the SDK retries it after the wait, the server broadcasts the
+  `Transfer quota exceeded.` notice, and the client prints it on stderr in a
+  box and keeps waiting (see [Running An Item](#running-an-item)).
+- `source`: the server runs each command in a thread of its own, so several
+  blocking `mega-get` runs proceed in parallel and `mega-whoami` answers while
+  they run.
+- `source`: a file link downloads with the server's own API object whether or
+  not it is signed in; a signed-in account brings its own transfer quota.
+- `source`: `mega-logout` tears down the SDK's transfer queues
+  (`locallogout`, `freeq`), which ends every transfer. What a blocking
+  `mega-get` reports then is not clear from the source; DLTree stops its items
+  before `mega-logout` (`Config.BeforeLogout`), so it does not depend on it.
+- `source`: the SDK keeps a transfer cache (`transfers_*` in `~/.megaCmd`)
+  and resumes cached transfers when the server starts again. DLTree cancels
+  every download transfer on start (see [Restart](#restart)) whether or not
+  any resumed.
+
+Open, to settle with a real public link during integration: a full download
+(exit 0, the file in the staging directory, the `.getxfer` file growing);
+canceling mid-transfer (the client killed, the transfer listed under the
+staging directory, `-c <tag>` removing it and its partial file); a container
+restart mid-transfer (whether MEGAcmd resumes it before DLTree's cancel);
+the quota notice, which needs an exhausted quota.

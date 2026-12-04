@@ -1,0 +1,343 @@
+#!/bin/bash
+# Fake MEGAcmd for DLTree's tests and integration runs; README.md describes it.
+# Every mega-* script here runs `mega-exec <command> <args>`, as the real
+# ones do. Transfers run in background processes of their own, like MEGAcmd's
+# server, so killing a mega-get client leaves its transfer running until
+# `mega-transfers -c` cancels it.
+set -u
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+st=${FAKE_MEGACMD_STATE:-${TMPDIR:-/tmp}/fake-megacmd-state}
+mkdir -p "$st/transfers"
+{
+	printf '%s' "$cmd"
+	for a in "$@"; do printf ' %s' "$a"; done
+	echo
+} >>"$st/calls"
+
+ts() { date -u +%Y-%m-%d_%H-%M-%S.000000; }
+logerr() { printf '[%s cmd ERR  %s]\n' "$(ts)" "$*" >&2; }
+
+if [ "${FAKE_MEGACMD_MODE:-}" = server-down ]; then
+	printf 'Unable to connect to service: error=111\nPlease ensure mega-cmd-server is running\n' >&2
+	exit 255
+fi
+if [ ! -e "$st/started" ]; then
+	: >"$st/started"
+	echo '[Initiating MEGAcmd server in background. Log: /root/.megaCmd/megacmdserver.log]' >&2
+fi
+
+# The notice MEGAcmd's client prints when the server announces a transfer
+# quota wait: a box 79 columns wide (the client's width without a terminal).
+quota_box() {
+	cat <<'EOF'
+
+ -------------------------------------------------------------------------------
+|                                                                               |
+| Transfer quota exceeded. You can't continue downloading as you've used all of |
+|                    the transfer quota available to you.                       |
+|  Upgrade your account to get more transfer quota or you can wait for 5 hours  |
+|              until more free quota becomes available for you.                 |
+|                 See "help --upgrade" for further details.                     |
+ -------------------------------------------------------------------------------
+EOF
+}
+
+# active lists the tags of transfers still running, in tag order.
+active() {
+	local d
+	for d in "$st"/transfers/*/; do
+		[ -f "$d/state" ] || continue
+		case $(cat "$d/state") in ACTIVE | RETRYING) basename "$d" ;; esac
+	done | sort -n
+}
+
+# cancel_tag ends a running transfer: its process group goes, its partial
+# file is removed, and its waiting mega-get (if any) reports the cancel.
+cancel_tag() {
+	local rec=$st/transfers/$1
+	[ -f "$rec/state" ] || return 1
+	case $(cat "$rec/state") in ACTIVE | RETRYING) ;; *) return 1 ;; esac
+	kill -KILL -- "-$(cat "$rec/pid")" 2>/dev/null || kill -KILL "$(cat "$rec/pid")" 2>/dev/null
+	rm -f "$(cat "$rec/tmp")"
+	echo CANCELLED >"$rec/state"
+}
+
+# worker writes the transfer's file through its temporary name, one step at a
+# time, then renames it into place.
+worker() {
+	local rec=$1 size tmp dest name step delay written=0 final n=0
+	size=$(cat "$rec/size") tmp=$(cat "$rec/tmp") dest=$(cat "$rec/dest") name=$(cat "$rec/name")
+	delay=$(cat "$rec/delay") step=$(cat "$rec/step")
+	: >"$tmp"
+	while [ "$written" -lt "$size" ]; do
+		n=$step
+		[ $((size - written)) -lt "$n" ] && n=$((size - written))
+		head -c "$n" /dev/zero >>"$tmp"
+		written=$((written + n))
+		echo "$written" >"$rec/written"
+		case $(cat "$rec/behavior") in
+		stall) while :; do sleep 3600; done ;;
+		quota)
+			echo RETRYING >"$rec/state"
+			while :; do sleep 3600; done
+			;;
+		fail)
+			rm -f "$tmp"
+			echo FAILED >"$rec/state"
+			return
+			;;
+		esac
+		sleep "$delay"
+	done
+	final=$dest/$name
+	if [ -e "$final" ]; then
+		local stem=${name%.*} ext="" i=1
+		[ "$stem" != "$name" ] && ext=.${name##*.}
+		while [ -e "$dest/$stem ($i)$ext" ]; do i=$((i + 1)); done
+		final="$dest/$stem ($i)$ext"
+	fi
+	mv "$tmp" "$final"
+	echo "$final" >"$rec/final"
+	echo COMPLETED >"$rec/state"
+}
+
+get_cmd() {
+	local words=() endopts=0 a
+	for a in "$@"; do
+		if [ $endopts = 0 ]; then
+			case $a in
+			--) endopts=1 && continue ;;
+			-q | -m | --ignore-quota-warn | --use-pcre | --password=*) continue ;;
+			-*)
+				logerr "Invalid argument: ${a#-}"
+				logerr '      get [-m] [-q] [--ignore-quota-warn] [--use-pcre] [--password=PASSWORD] exportedlink|remotepath [localpath]'
+				exit 51
+				;;
+			esac
+		fi
+		words+=("$a")
+	done
+	if [ ${#words[@]} -lt 1 ] || [ ${#words[@]} -gt 2 ]; then
+		logerr '      get [-m] [-q] [--ignore-quota-warn] [--use-pcre] [--password=PASSWORD] exportedlink|remotepath [localpath]'
+		exit 51
+	fi
+	local url=${words[0]} dest=${words[1]:-$PWD}
+
+	# MEGAcmd's isPublicLink: anything else is a path in the cloud drive.
+	case $url in
+	http*'#'* | http*/file/* | http*/folder/*) ;;
+	*)
+		if [ -f "$st/session" ]; then logerr "Couldn't find file" && exit 53; fi
+		logerr 'Not logged in.'
+		exit 57
+		;;
+	esac
+	case $url in
+	*quotanow*)
+		echo "Transfer not started. Transfer quota exceeded. You can't continue downloading as you've used all of the transfer quota available to you."
+		echo 'Upgrade your account to get more transfer quota or you can wait for 5 hours until more free quota becomes available for you.'
+		echo 'See "help --upgrade" for further details.'
+		echo 'Use --ignore-quota-warn to initiate nevertheless'
+		exit 17
+		;;
+	*gone*)
+		logerr 'Failed to get public node: Not found'
+		exit 9
+		;;
+	*badlink*)
+		logerr 'Failed to get public node: Invalid argument'
+		logerr "The link provided might be incorrect: $url"
+		exit 2
+		;;
+	esac
+	if [ ! -d "$dest" ]; then
+		logerr "${dest%/*}/ is not a valid Download Folder"
+		exit 55
+	fi
+	dest=${dest%/}
+
+	local size=1000000 behavior=ok delay=0.01 step=1048576 handle tag rec
+	case $url in *size-[0-9]*) size=$(printf '%s' "$url" | sed -n 's/.*size-\([0-9][0-9]*\).*/\1/p') ;; esac
+	case $url in *slow*) delay=0.5 ;; esac
+	case $url in *stall*) behavior=stall ;; *quota*) behavior=quota ;; *fail*) behavior=fail ;; esac
+	handle=${url##*/}
+	handle=${handle%%#*}
+	handle=${handle//[^A-Za-z0-9._-]/_}
+	[ -n "$handle" ] || handle=download
+
+	# A new tag: mkdir is atomic, so parallel runs never share one.
+	tag=$(cat "$st/next-tag" 2>/dev/null || echo 1)
+	while ! mkdir "$st/transfers/$tag" 2>/dev/null; do tag=$((tag + 1)); done
+	echo $((tag + 1)) >"$st/next-tag"
+	rec=$st/transfers/$tag
+	echo "$dest" >"$rec/dest"
+	echo "$handle.bin" >"$rec/name"
+	echo "$size" >"$rec/size"
+	echo "$dest/.getxfer.$$.1.mega" >"$rec/tmp"
+	echo "$behavior" >"$rec/behavior"
+	echo "$delay" >"$rec/delay"
+	echo "$step" >"$rec/step"
+	echo 0 >"$rec/written"
+	echo $$ >"$rec/client"
+	echo ACTIVE >"$rec/state"
+
+	# The transfer gets its own process group (job control) and none of the
+	# client's output, like a transfer in MEGAcmd's server.
+	set -m
+	worker "$rec" </dev/null >/dev/null 2>&1 &
+	echo $! >"$rec/pid"
+	set +m
+
+	local state written last="" noticed=0
+	while :; do
+		state=$(cat "$rec/state" 2>/dev/null)
+		case $state in
+		COMPLETED)
+			printf '\nDownload finished: %s\n' "$(cat "$rec/final")"
+			rm -rf "$rec"
+			exit 0
+			;;
+		CANCELLED)
+			logerr 'Download failed. error code: Incomplete'
+			rm -rf "$rec"
+			exit 13
+			;;
+		FAILED)
+			logerr 'Download failed. error code: Failed permanently'
+			rm -rf "$rec"
+			exit 5
+			;;
+		RETRYING)
+			if [ $noticed = 0 ]; then
+				quota_box >&2
+				noticed=1
+			fi
+			;;
+		esac
+		written=$(cat "$rec/written" 2>/dev/null || echo 0)
+		if [ "$written" != "$last" ] && [ "$size" -gt 0 ]; then
+			last=$written
+			printf 'TRANSFERRING ||################......||(%d/%d KB: %3d.00 %%) \r' \
+				$((written / 1024)) $((size / 1024)) $((written * 100 / size)) >&2
+		fi
+		sleep 0.05
+	done
+}
+
+transfers_cmd() {
+	local cancel="" only_dl=0 limit=10 cols="" sep="" a
+	while [ $# -gt 0 ]; do
+		case $1 in
+		-c)
+			cancel=${2:-}
+			[ $# -gt 1 ] && shift
+			;;
+		--only-downloads) only_dl=1 ;;
+		--limit=*) limit=${1#--limit=} ;;
+		--output-cols=*) cols=${1#--output-cols=} ;;
+		--col-separator=*) sep=${1#--col-separator=} ;;
+		esac
+		shift
+	done
+
+	if [ "$cancel" = -a ]; then
+		for a in $(active); do cancel_tag "$a"; done
+		echo 'Download transfers cancelled successfully.'
+		[ $only_dl = 1 ] || echo 'Upload transfers cancelled successfully.'
+		return 0
+	fi
+	if [ -n "$cancel" ]; then
+		if cancel_tag "$cancel"; then
+			echo "Transfer $cancel cancelled successfully."
+			return 0
+		fi
+		logerr "Could not find transfer with tag: $cancel"
+		exit 53
+	fi
+
+	[ -n "$cols" ] || cols=TYPE,TAG,SOURCEPATH,DESTINYPATH,PROGRESS,STATE
+	local tags=() t shown=0 rec size written line col first
+	for t in $(active); do tags+=("$t"); done
+	if [ ${#tags[@]} -eq 0 ]; then
+		echo
+		return 0
+	fi
+	IFS=, read -r -a colv <<<"$cols"
+	[ -n "$sep" ] || sep='  '
+	line="" first=1
+	for col in "${colv[@]}"; do
+		[ $first = 1 ] || line+=$sep
+		line+=$col first=0
+	done
+	echo "$line"
+	for t in "${tags[@]}"; do
+		if [ $shown -ge "$limit" ]; then
+			echo " ...  Showing first $limit transfers ..."
+			break
+		fi
+		shown=$((shown + 1))
+		rec=$st/transfers/$t
+		size=$(cat "$rec/size") written=$(cat "$rec/written")
+		line="" first=1
+		for col in "${colv[@]}"; do
+			[ $first = 1 ] || line+=$sep
+			first=0
+			case $col in
+			TYPE) line+='⇓' ;;
+			TAG) line+=$t ;;
+			SOURCEPATH) line+=$(cat "$rec/name") ;;
+			DESTINYPATH) line+="$(cat "$rec/dest")/$(cat "$rec/name")" ;;
+			PROGRESS) line+="$((size > 0 ? written * 100 / size : 0)).00% of $size B" ;;
+			STATE) line+=$(cat "$rec/state") ;;
+			esac
+		done
+		echo "$line"
+	done
+}
+
+case $cmd in
+get) get_cmd "$@" ;;
+transfers) transfers_cmd "$@" ;;
+version) echo 'MEGAcmd version: 2.7.1.1: code 2070101' ;;
+whoami)
+	if [ -f "$st/session" ]; then
+		echo "Account e-mail: $(cat "$st/session")"
+	else
+		logerr 'Not logged in.'
+		exit 57
+	fi
+	;;
+df)
+	if [ ! -f "$st/session" ]; then
+		logerr 'Not logged in.'
+		exit 57
+	fi
+	echo 'USED STORAGE:           1073741824                    5.00% of 21474836480'
+	;;
+login)
+	while [ $# -gt 0 ]; do
+		case $1 in --auth-code=*) shift ;; --) shift && break ;; *) break ;; esac
+	done
+	if [ -f "$st/session" ]; then
+		logerr 'Already logged in. Please log out first.'
+		exit 54
+	fi
+	if [ "${2:-}" = wrongpassword ]; then
+		logerr 'Login failed: invalid email or password'
+		exit 9
+	fi
+	printf '%s' "${1:-}" >"$st/session"
+	;;
+logout)
+	# Logging out tears down the SDK's transfer queues.
+	for t in $(active); do cancel_tag "$t"; done
+	rm -f "$st/session"
+	echo 'Logging out...'
+	;;
+*)
+	logerr "Command not found: $cmd"
+	exit 51
+	;;
+esac

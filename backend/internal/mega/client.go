@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -31,12 +32,13 @@ type Status struct {
 
 // Commands holds each resolved mega-* path, or nil when it is missing.
 type Commands struct {
-	Whoami  *string `json:"whoami"`
-	Login   *string `json:"login"`
-	Logout  *string `json:"logout"`
-	DF      *string `json:"df"`
-	Version *string `json:"version"`
-	Get     *string `json:"get"`
+	Whoami    *string `json:"whoami"`
+	Login     *string `json:"login"`
+	Logout    *string `json:"logout"`
+	DF        *string `json:"df"`
+	Version   *string `json:"version"`
+	Get       *string `json:"get"`
+	Transfers *string `json:"transfers"`
 }
 
 // Storage is the account's storage use in bytes.
@@ -103,6 +105,7 @@ func (c *Client) checkStatus(ctx context.Context) (Status, error) {
 	s.Commands = Commands{
 		Whoami: path("whoami"), Login: path("login"), Logout: path("logout"),
 		DF: path("df"), Version: path("version"), Get: path("get"),
+		Transfers: path("transfers"),
 	}
 	s.Installed = s.Commands.Whoami != nil && s.Commands.Login != nil && s.Commands.Logout != nil
 
@@ -256,6 +259,14 @@ func (c *Client) Logout(ctx context.Context) (Status, error) {
 	}
 	defer c.unlockOp()
 
+	if c.cfg.BeforeLogout != nil {
+		if err := c.cfg.BeforeLogout(ctx); err != nil {
+			if ctx.Err() != nil {
+				return Status{}, ctx.Err()
+			}
+			slog.Error("mega: before logout", "error", err)
+		}
+	}
 	res, err := c.run(ctx, "logout")
 	if err != nil {
 		return Status{}, c.commandError(ctx, err)

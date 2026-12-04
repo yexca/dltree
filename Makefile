@@ -63,11 +63,12 @@ docker-build-multiarch:
 	docker buildx build --platform $(DOCKER_PLATFORMS) -t $(DOCKER_IMAGE) .
 
 # Starts the image on a free local port with temporary (tmpfs) config, cache,
-# and MEGAcmd directories, waits for Docker's health check, checks /healthz,
-# GET /api/session, and the Work Index health endpoint (without and with a
-# token), then removes the container. MSYS2_ARG_CONV_EXCL keeps Git Bash on
-# Windows from rewriting the container paths into Windows paths; other shells
-# ignore it.
+# downloads, and MEGAcmd directories, waits for Docker's health check, checks
+# /healthz, GET /api/session, the Work Index health endpoint (without and with
+# a token), and that the download queue is available (last, since it needs the
+# downloads backend), then removes the container. MSYS2_ARG_CONV_EXCL keeps
+# Git Bash on Windows from rewriting the container paths into Windows paths;
+# other shells ignore it.
 SMOKE_TOKEN := smoke-test-token
 smoke: docker-build
 	@set -euo pipefail; \
@@ -80,8 +81,8 @@ smoke: docker-build
 		rm -f "$$body"; \
 	}; \
 	trap cleanup EXIT; \
-	cid="$$(MSYS2_ARG_CONV_EXCL='/config;/cache;/root' docker run -d -p 127.0.0.1::7648 -e DLTREE_INDEX_TOKEN=$(SMOKE_TOKEN) \
-		--tmpfs /config --tmpfs /cache --tmpfs /root/.megaCmd $(DOCKER_IMAGE))"; \
+	cid="$$(MSYS2_ARG_CONV_EXCL='/config;/cache;/downloads;/root' docker run -d -p 127.0.0.1::7648 -e DLTREE_INDEX_TOKEN=$(SMOKE_TOKEN) \
+		--tmpfs /config --tmpfs /cache --tmpfs /downloads --tmpfs /root/.megaCmd $(DOCKER_IMAGE))"; \
 	echo "smoke: container $${cid:0:12} started"; \
 	for i in $$(seq 60); do \
 		health="$$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}/{{.State.Status}}' "$$cid")"; \
@@ -101,4 +102,6 @@ smoke: docker-build
 	check 200 /api/session; grep -q '"authRequired"' "$$body"; \
 	check 401 /work-index/v1/health; \
 	check 200 /work-index/v1/health -H "Authorization: Bearer $(SMOKE_TOKEN)"; grep -q '"work-index"' "$$body"; \
+	check 200 /api/downloads/queue; \
+	grep -Eq '"available": ?true' "$$body" || { echo "smoke: downloads unavailable"; cat "$$body"; echo; exit 1; }; \
 	ok=1; echo "smoke: ok"

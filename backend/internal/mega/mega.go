@@ -1,12 +1,14 @@
 // Package mega wraps the MEGAcmd client commands (mega-whoami, mega-login,
-// mega-logout, mega-df, mega-version; mega-get in v2) and serves /api/mega/.
-// docs/design/admin-api.md#mega is the HTTP contract.
+// mega-logout, mega-df, mega-version, mega-get, mega-transfers) and serves
+// /api/mega/. docs/design/admin-api.md#mega is the HTTP contract.
 //
 // Config, NewClient, and NewHandler are the contract httpapi uses; keep their
-// signatures and put the implementation in other files.
+// signatures and put the implementation in other files. get.go holds the
+// download methods internal/downloads uses through its own interface.
 package mega
 
 import (
+	"context"
 	"net/http"
 	"time"
 )
@@ -15,8 +17,12 @@ import (
 type Config struct {
 	// CommandDir holds the mega-* commands; empty searches PATH.
 	CommandDir string
-	// Timeout bounds each command; 0 means 60 seconds.
+	// Timeout bounds each command except mega-get; 0 means 60 seconds.
 	Timeout time.Duration
+	// BeforeLogout, when set, runs before mega-logout (the download queue
+	// pauses and stops its running items there). An error is logged and the
+	// logout goes on.
+	BeforeLogout func(context.Context) error
 }
 
 // Client runs MEGAcmd commands. It is safe for concurrent use.

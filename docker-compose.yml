@@ -19,6 +19,9 @@ services:
       - ./config/mega:/root/.megaCmd
       # Uploads while they import.
       - ./cache:/cache
+      # Downloaded files, with .dltree-partial/ for files in transfer (it must
+      # stay on the same file system, so a finished file moves by rename).
+      - ${DLTREE_DOWNLOADS_HOST_DIR:-./downloads}:/downloads
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 30s

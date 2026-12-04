@@ -45,7 +45,7 @@ RUN apt-get update \
     && apt-get autoremove -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /config /cache /root/.megaCmd
+    && mkdir -p /config /cache /downloads /root/.megaCmd
 
 COPY --from=backend /out/dltree /app/dltree
 COPY --from=frontend /src/frontend/dist /app/static
@@ -53,6 +53,7 @@ COPY --from=frontend /src/frontend/dist /app/static
 ENV DLTREE_HTTP_ADDR=0.0.0.0:7648 \
     DLTREE_CONFIG_DIR=/config \
     DLTREE_CACHE_DIR=/cache \
+    DLTREE_DOWNLOADS_DIR=/downloads \
     DLTREE_STATIC_DIR=/app/static \
     PATH="/app:${PATH}"
 
