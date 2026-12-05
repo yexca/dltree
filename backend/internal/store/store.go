@@ -93,6 +93,22 @@ func Now() string { return Timestamp(time.Now()) }
 // time column uses.
 func Timestamp(t time.Time) string { return t.UTC().Truncate(time.Second).Format(time.RFC3339) }
 
+// StringPtr returns a nullable column as a JSON-ready pointer: nil for NULL.
+func StringPtr(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
+	}
+	return &s.String
+}
+
+// Int64Ptr returns a nullable column as a JSON-ready pointer: nil for NULL.
+func Int64Ptr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
+}
+
 // ParseTimestamp parses a stored time column.
 func ParseTimestamp(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) }
 

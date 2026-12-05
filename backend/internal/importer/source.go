@@ -98,7 +98,7 @@ func normalizeRow(row int, raw rawFields, serialDates, date1904 bool) sourceRow 
 		out.Errors = append(out.Errors, rowError{
 			Row:      row,
 			Type:     "missing_work_code",
-			Message:  "RJcode is required.",
+			Message:  "Work code is required.",
 			RawValue: raw.Code,
 		})
 		return out
@@ -118,7 +118,7 @@ func normalizeRow(row int, raw rawFields, serialDates, date1904 bool) sourceRow 
 	var dateOK bool
 	f.SaleDate, dateOK = normalizeSaleDate(raw.SaleDate, serialDates, date1904)
 	if !dateOK {
-		addErr("invalid_sale_date_format", "Sale date is not in YYYY-MM-DD format.", raw.SaleDate)
+		addErr("invalid_sale_date_format", "Sale date is not in YYYY-MM-DD or YYYY年MM月DD日 format.", raw.SaleDate)
 	}
 
 	f.ArchiveSizeRaw, f.ArchiveSizeBytes = sizeField(raw.ArchiveSize)
@@ -148,22 +148,22 @@ func sizeField(text string) (sql.NullString, sql.NullInt64) {
 
 // Workbook headers, in the order a missing-columns message lists them.
 const (
-	colCode        = "RJcode"
-	colTags        = "标签"
-	colLinks       = "MEGA链接"
-	colSaleDate    = "销售日期"
-	colVoiceActors = "声优"
-	colTitle       = "标题"
-	colNote        = "备注"
-	colWorkType    = "类型"
-	colCircle      = "社团"
-	colArchiveSize = "档案大小"
-	colMP3Size     = "MP3大小"
+	colCode        = "DLsite_RJcode"
+	colLinks       = "Links_mega"
+	colSaleDate    = "DLsite_saledate"
+	colVoiceActors = "DLsite_CV"
+	colTitle       = "DLsite_title"
+	colNote        = "DLsite_Remark"
+	colWorkType    = "DLsite_Type"
+	colCircle      = "DLsite_Club"
+	colTags        = "DLsite_TAG"
+	colArchiveSize = "File_SourceSize"
+	colMP3Size     = "File_MP3Size"
 )
 
 var requiredHeaders = []string{
-	colCode, colTags, colLinks, colSaleDate, colVoiceActors, colTitle,
-	colNote, colWorkType, colCircle, colArchiveSize, colMP3Size,
+	colCode, colLinks, colSaleDate, colVoiceActors, colTitle, colNote,
+	colWorkType, colCircle, colTags, colArchiveSize, colMP3Size,
 }
 
 func missingColumns(missing []string) error {

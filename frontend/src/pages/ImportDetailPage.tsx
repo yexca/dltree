@@ -1,8 +1,9 @@
 import { ArrowLeft, ChevronDown, Download } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Link } from "@/app/router";
+import { DetailItem } from "@/components/details";
 import { EmptyState, ErrorCard, Notice } from "@/components/feedback";
 import { PageColumn, PageHeader } from "@/components/page";
 import { buttonVariants } from "@/components/ui/button";
@@ -74,15 +75,6 @@ export function ImportDetailPage({ id }: { id: number }) {
   );
 }
 
-function Item({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 truncate text-sm">{children}</dd>
-    </div>
-  );
-}
-
 function SummaryCard({ summary }: { summary: ImportSummary }) {
   const { t } = useTranslation();
   const labels = useImportLabels();
@@ -102,18 +94,18 @@ function SummaryCard({ summary }: { summary: ImportSummary }) {
           <Notice tone="error">{errorText(new ApiError(0, summary.errorCode, summary.message ?? ""))}</Notice>
         ) : null}
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-          <Item label={t("importDetail.kind")}>{labels.kind(summary.sourceKind)}</Item>
-          <Item label={t("importDetail.size")}>
+          <DetailItem label={t("importDetail.kind")}>{labels.kind(summary.sourceKind)}</DetailItem>
+          <DetailItem label={t("importDetail.size")}>
             <span className="tabular">{formatBytes(summary.sourceSize, lng)}</span>
-          </Item>
-          <Item label={t("importDetail.trigger")}>{labels.trigger(summary.trigger)}</Item>
-          <Item label={t("importDetail.fullSync")}>{onOff(summary.fullSync)}</Item>
-          <Item label={t("importDetail.allowLargeRemoval")}>{onOff(summary.allowLargeRemoval)}</Item>
-          <Item label={t("importDetail.duration")}>
+          </DetailItem>
+          <DetailItem label={t("importDetail.trigger")}>{labels.trigger(summary.trigger)}</DetailItem>
+          <DetailItem label={t("importDetail.fullSync")}>{onOff(summary.fullSync)}</DetailItem>
+          <DetailItem label={t("importDetail.allowLargeRemoval")}>{onOff(summary.allowLargeRemoval)}</DetailItem>
+          <DetailItem label={t("importDetail.duration")}>
             <span className="tabular">{formatDuration(summary.startedAt, summary.finishedAt)}</span>
-          </Item>
-          <Item label={t("importDetail.started")}>{formatDateTime(summary.startedAt, lng)}</Item>
-          <Item label={t("importDetail.finished")}>{formatDateTime(summary.finishedAt, lng)}</Item>
+          </DetailItem>
+          <DetailItem label={t("importDetail.started")}>{formatDateTime(summary.startedAt, lng)}</DetailItem>
+          <DetailItem label={t("importDetail.finished")}>{formatDateTime(summary.finishedAt, lng)}</DetailItem>
         </dl>
         <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-md border bg-border lg:grid-cols-9">
           {statOrder.map((key) => (

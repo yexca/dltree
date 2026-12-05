@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { DetailRow } from "@/components/details";
 import { ErrorCard, Notice } from "@/components/feedback";
 import { PageColumn, PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -92,15 +93,6 @@ export function MegaPage() {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1 py-2.5 text-sm sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
-  );
-}
-
 function StatusCard({ status, accountAction }: { status: MegaStatus; accountAction: ReactNode }) {
   const { t } = useTranslation();
   const now = useNow();
@@ -123,7 +115,7 @@ function StatusCard({ status, accountAction }: { status: MegaStatus; accountActi
           </Notice>
         ) : null}
         <dl className="divide-y">
-          <Row label={t("mega.megacmd")}>
+          <DetailRow layout="responsive" label={t("mega.megacmd")}>
             {status.installed ? (
               <span className="tabular">
                 {status.version ? t("mega.version", { version: status.version }) : t("mega.installed")}
@@ -138,17 +130,17 @@ function StatusCard({ status, accountAction }: { status: MegaStatus; accountActi
                 ) : null}
               </div>
             )}
-          </Row>
+          </DetailRow>
           {status.installed ? (
-            <Row label={t("mega.account")}>
+            <DetailRow layout="responsive" label={t("mega.account")}>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <MegaStatusBadge status={status} />
                 {accountAction}
               </div>
-            </Row>
+            </DetailRow>
           ) : null}
           {storage ? (
-            <Row label={t("mega.storage")}>
+            <DetailRow layout="responsive" label={t("mega.storage")}>
               <div className="space-y-1.5">
                 <ProgressBar fraction={used} label={t("mega.storage")} className="max-w-sm" />
                 <div className="text-xs text-muted-foreground tabular">
@@ -158,7 +150,7 @@ function StatusCard({ status, accountAction }: { status: MegaStatus; accountActi
                   })}
                 </div>
               </div>
-            </Row>
+            </DetailRow>
           ) : null}
         </dl>
       </CardContent>

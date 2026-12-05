@@ -326,7 +326,7 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		ds := downloads.Settings{Concurrency: *b.Concurrency, FolderTemplate: *b.FolderTemplate, MinFreeMB: *b.MinFreeMB}
 		if err := ds.Validate(); err != nil {
-			httpx.WriteError(w, r, httpx.BadRequest(capitalize(err.Error())+"."))
+			httpx.WriteError(w, r, httpx.BadRequestFrom(err))
 			return
 		}
 		for k, v := range ds.Rows() {
@@ -344,13 +344,6 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.getSettings(w, r)
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // --- Work Index tokens ---

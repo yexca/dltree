@@ -96,6 +96,11 @@ func TestNormalizeSaleDate(t *testing.T) {
 		{"45293.75", true, false, want{"2024-01-02", true, true}},
 		{"43831", true, true, want{"2024-01-02", true, true}},
 		{"45293", false, false, want{"45293", true, false}}, // legacy text is never a serial
+		{"2024年01月02日", true, false, want{"2024-01-02", true, true}},
+		{"2024年01月02日", false, false, want{"2024-01-02", true, true}},
+		{"2024年1月2日", true, false, want{"2024年1月2日", true, false}},
+		{"2024年01月02日 03:04", true, false, want{"2024年01月02日 03:04", true, false}},
+		{"100-01-01", true, false, want{"100-01-01", true, false}},
 		{"2024/01/02", true, false, want{"2024/01/02", true, false}},
 		{"2024-01-02 03:04", true, false, want{"2024-01-02 03:04", true, false}},
 		{"0", true, false, want{"0", true, false}},
@@ -111,8 +116,8 @@ func TestNormalizeSaleDate(t *testing.T) {
 }
 
 func TestParseLinksKeepsGroupAndItemOrder(t *testing.T) {
-	raw := `{"Z":[{"F":"z.zip","L":"https://mega.example/z","S":1}],
-	         "A":[{"F":"a0.zip","L":"https://mega.example/a0","S":"20"}, 5, {"F":"a2.zip","L":"https://mega.example/a2","S":30}],
+	raw := `{"Z":[{"FileNames":"z.zip","MEGALinks":"https://mega.example/z","Size":1}],
+	         "A":[{"FileNames":"a0.zip","MEGALinks":"https://mega.example/a0","Size":"20"}, 5, {"FileNames":"a2.zip","MEGALinks":"https://mega.example/a2","Size":30}],
 	         "C":[]}`
 	p := parseLinks(raw)
 	if !p.RootValid {
@@ -142,23 +147,23 @@ func TestParseLinksErrors(t *testing.T) {
 		{"  null ", true, 0, nil},
 		{`{}`, true, 0, nil},
 		{`not json`, false, 0, []string{"invalid_mega_json"}},
-		{`{"C":[{"F":"a","L":"b","S":1}]`, false, 0, []string{"invalid_mega_json"}},
+		{`{"C":[{"FileNames":"a","MEGALinks":"b","Size":1}]`, false, 0, []string{"invalid_mega_json"}},
 		{`{"C":[]} {}`, false, 0, []string{"invalid_mega_json"}},
-		{`{"C":"x", "D":[{"F":"a","L":"b","S":1}], "E":[1,]}`, false, 0, []string{"invalid_mega_json"}},
-		{`[{"F":"a","L":"b","S":1}]`, false, 0, []string{"invalid_mega_json"}},
+		{`{"C":"x", "D":[{"FileNames":"a","MEGALinks":"b","Size":1}], "E":[1,]}`, false, 0, []string{"invalid_mega_json"}},
+		{`[{"FileNames":"a","MEGALinks":"b","Size":1}]`, false, 0, []string{"invalid_mega_json"}},
 		{`"text"`, false, 0, []string{"invalid_mega_json"}},
-		{`{"C":{"F":"a"},"D":[{"F":"a","L":"b","S":1}]}`, true, 1, []string{"invalid_mega_group"}},
+		{`{"C":{"FileNames":"a"},"D":[{"FileNames":"a","MEGALinks":"b","Size":1}]}`, true, 1, []string{"invalid_mega_group"}},
 		{`{"C":[
 			"string",
-			{"L":"https://mega.example/x","S":1},
-			{"F":"  ","L":"https://mega.example/x","S":1},
-			{"F":"a.zip","S":1},
-			{"F":"a.zip","L":"https://mega.example/x"},
-			{"F":"a.zip","L":"https://mega.example/x","S":-1},
-			{"F":"a.zip","L":"https://mega.example/x","S":1.5},
-			{"F":"a.zip","L":"https://mega.example/x","S":"1.5"},
-			{"F":"a.zip","L":"https://mega.example/x","S":true},
-			{"F":"a.zip","L":"https://mega.example/x","S":" 7 "}
+			{"MEGALinks":"https://mega.example/x","Size":1},
+			{"FileNames":"  ","MEGALinks":"https://mega.example/x","Size":1},
+			{"FileNames":"a.zip","Size":1},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x"},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x","Size":-1},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x","Size":1.5},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x","Size":"1.5"},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x","Size":true},
+			{"FileNames":"a.zip","MEGALinks":"https://mega.example/x","Size":" 7 "}
 		]}`, true, 1, []string{
 			"invalid_mega_link_item", "invalid_mega_link_item", "invalid_mega_link_item", "invalid_mega_link_item",
 			"invalid_mega_link_item", "invalid_mega_link_item", "invalid_mega_link_item", "invalid_mega_link_item",
@@ -176,7 +181,7 @@ func TestParseLinksErrors(t *testing.T) {
 				c.raw, p.RootValid, len(p.Links), types, c.rootValid, c.links, c.types)
 		}
 	}
-	if p := parseLinks(`{"C":[{"F":"a","L":"b","S":" 7 "}]}`); len(p.Links) != 1 || p.Links[0].Size != 7 || p.Links[0].Order != 0 {
+	if p := parseLinks(`{"C":[{"FileNames":"a","MEGALinks":"b","Size":" 7 "}]}`); len(p.Links) != 1 || p.Links[0].Size != 7 || p.Links[0].Order != 0 {
 		t.Errorf("digit string size: %+v", p)
 	}
 }

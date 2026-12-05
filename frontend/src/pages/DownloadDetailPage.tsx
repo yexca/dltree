@@ -1,8 +1,9 @@
 import { ArrowLeft, ChevronDown, RotateCcw } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Link } from "@/app/router";
+import { DetailItem } from "@/components/details";
 import { EmptyState, ErrorCard } from "@/components/feedback";
 import { PageColumn, PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -115,15 +116,6 @@ export function DownloadDetailPage({ id }: { id: number }) {
   );
 }
 
-function Item({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 truncate text-sm">{children}</dd>
-    </div>
-  );
-}
-
 function SummaryCard({ download }: { download: Download }) {
   const { t } = useTranslation();
   const lng = locale();
@@ -150,32 +142,32 @@ function SummaryCard({ download }: { download: Download }) {
           </div>
         ) : null}
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-          <Item label={t("downloadDetail.work")}>
+          <DetailItem label={t("downloadDetail.work")}>
             <Link
               href={`/works?work=${encodeURIComponent(download.workCode)}`}
               className="font-mono text-[0.8125rem] font-medium text-primary hover:underline"
             >
               {download.workCode}
             </Link>
-          </Item>
-          <Item label={t("downloadDetail.folder")} className="col-span-2">
+          </DetailItem>
+          <DetailItem label={t("downloadDetail.folder")} className="col-span-2">
             <span className="font-mono text-[0.8125rem]" title={download.folder}>
               {download.folder}
             </span>
-          </Item>
-          <Item label={t("downloadDetail.created")}>{formatDateTime(download.createdAt, lng)}</Item>
-          <Item label={t("downloadDetail.started")}>{formatDateTime(download.startedAt, lng)}</Item>
-          <Item label={t("downloadDetail.finished")}>{formatDateTime(download.finishedAt, lng)}</Item>
-          <Item label={t("downloadDetail.duration")}>
+          </DetailItem>
+          <DetailItem label={t("downloadDetail.created")}>{formatDateTime(download.createdAt, lng)}</DetailItem>
+          <DetailItem label={t("downloadDetail.started")}>{formatDateTime(download.startedAt, lng)}</DetailItem>
+          <DetailItem label={t("downloadDetail.finished")}>{formatDateTime(download.finishedAt, lng)}</DetailItem>
+          <DetailItem label={t("downloadDetail.duration")}>
             <span className="tabular">
               {download.finishedAt
                 ? formatDuration(download.startedAt ?? download.createdAt, download.finishedAt)
                 : "—"}
             </span>
-          </Item>
-          <Item label={t("downloadDetail.size")}>
+          </DetailItem>
+          <DetailItem label={t("downloadDetail.size")}>
             <span className="tabular">{formatBytes(download.totalBytes, lng)}</span>
-          </Item>
+          </DetailItem>
         </dl>
         <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-6">
           {(["total", "queued", "running", "completed", "failed", "canceled"] as const).map((key) => (

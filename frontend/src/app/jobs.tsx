@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { api, type Job } from "@/lib/api";
+import { usePolling } from "@/lib/hooks";
 
 type ActiveJobContextValue = {
   /** The newest queued or running job, or null. */
@@ -21,33 +22,19 @@ const idleIntervalMs = 15_000;
 /** Polls `GET /api/jobs?active=true`: every 2 seconds while a job runs, every 15 otherwise. */
 export function ActiveJobProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<Job | null>(null);
-  const [tick, setTick] = useState(0);
-  const timer = useRef(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let next = idleIntervalMs;
-    api
-      .jobs(true, controller.signal)
-      .then((body) => {
-        const job = body.items[0] ?? null;
-        setActive(job);
-        if (job) next = activeIntervalMs;
-      })
-      .catch(() => {
-        // Keep the last answer; the next poll may succeed.
-      })
-      .finally(() => {
-        if (controller.signal.aborted) return;
-        timer.current = window.setTimeout(() => setTick((value) => value + 1), next);
-      });
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer.current);
-    };
-  }, [tick]);
+  const refresh = usePolling(
+    "active-job",
+    (signal) => api.jobs(true, signal),
+    (outcome) => {
+      // A failure keeps the last answer; the next poll may succeed.
+      if (!outcome.ok) return idleIntervalMs;
+      const job = outcome.data.items[0] ?? null;
+      setActive(job);
+      return job ? activeIntervalMs : idleIntervalMs;
+    },
+  );
 
-  const refresh = useCallback(() => setTick((value) => value + 1), []);
   const value = useMemo(() => ({ active, refresh }), [active, refresh]);
   return <ActiveJobContext.Provider value={value}>{children}</ActiveJobContext.Provider>;
 }

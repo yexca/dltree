@@ -16,11 +16,11 @@ func writeCLIWorkbook(t *testing.T, codes ...string) string {
 	f := excelize.NewFile()
 	defer f.Close()
 	sheet := f.GetSheetName(0)
-	header := []any{"RJcode", "标签", "MEGA链接", "销售日期", "声优", "标题", "备注", "类型", "社团", "档案大小", "MP3大小"}
+	header := []any{"DLsite_RJcode", "Links_mega", "DLsite_saledate", "DLsite_CV", "DLsite_title", "DLsite_Remark", "DLsite_Type", "DLsite_Club", "DLsite_TAG", "File_SourceSize", "File_MP3Size", "File_LRCSize"}
 	f.SetSheetRow(sheet, "A1", &header)
 	for i, code := range codes {
 		cell, _ := excelize.CoordinatesToCellName(1, i+2)
-		row := []any{code, "", `{"C":[{"F":"Example.zip","L":"https://mega.example/file/x","S":10}]}`, "2024-01-02", "", "Example title", "", "", "Example circle", "", ""}
+		row := []any{code, `{"Document":[{"FileNames":"Example.zip","MEGALinks":"https://mega.example/file/x","Size":10}]}`, "2024-01-02", "", "Example title", "", "", "Example circle", "", "", "", ""}
 		f.SetSheetRow(sheet, cell, &row)
 	}
 	path := filepath.Join(t.TempDir(), "Example workbook.xlsx")

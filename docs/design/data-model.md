@@ -25,8 +25,8 @@ Booleans are `0`/`1` integers.
 
 | Column | Rule |
 | --- | --- |
-| `code` | The `RJcode` cell, trimmed, case kept. Unique as stored. Lookups that must ignore case use `code = ? COLLATE NOCASE` (index `works_code_nocase`). No pattern check: `RJ`, `VJ`, `BJ`, `d_` and others are all valid. |
-| `title`, `circle`, `voice_actors_raw`, `tags_raw`, `work_type`, `note` | Normalized text (below). `circle` is the whole `社团` cell; it is never split. |
+| `code` | The `DLsite_RJcode` cell, trimmed, case kept. Unique as stored. Lookups that must ignore case use `code = ? COLLATE NOCASE` (index `works_code_nocase`). No pattern check: `RJ`, `VJ`, `BJ`, `d_` and others are all valid. |
+| `title`, `circle`, `voice_actors_raw`, `tags_raw`, `work_type`, `note` | Normalized text (below). `circle` is the whole `DLsite_Club` cell; it is never split. |
 | `sale_date` | `YYYY-MM-DD` when the cell is a date or a date-time; otherwise the trimmed text, with an `invalid_sale_date_format` row error. |
 | `archive_size_raw/_bytes`, `mp3_size_raw/_bytes` | Raw text and parsed bytes (below). Bytes are `NULL` when the text does not parse. |
 | `link_count`, `link_bytes` | Count and byte sum of the work's active links. Kept in step by the sync engine. |
@@ -41,8 +41,9 @@ Booleans are `0`/`1` integers.
 ### `download_links`
 
 All active links of one work share one `set_hash`. `link_group` is the JSON root
-key (`C` in every observed workbook) and `link_order` is the item's index in
-that group's array, counting skipped invalid items. Only active rows
+key (`Document` in current workbooks, `C` in a legacy database) and
+`link_order` is the item's index in that group's array, counting skipped invalid
+items. Only active rows
 (`is_deleted = 0`) count toward `works.link_count` and are shown in the UI.
 
 `set_hash` is the lowercase hex SHA-256 of the link set in document order,
@@ -121,27 +122,44 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
   is an `invalid_size` error; the row still imports.
 - Dates: an Excel date serial or date-time cell becomes `YYYY-MM-DD`. Text that
   matches `YYYY-MM-DD` with an optional ` HH:MM:SS` or `THH:MM:SS(.fff)` keeps
-  the date part. Read the workbook with raw cell values, so a cell's number
-  format never changes the result. Raw values carry no cell type, so in a
-  workbook any `销售日期` value that is digits with an optional fraction, from
-  `1` to `2958465` (9999-12-31), is a serial in the workbook's date system
-  (1900 or 1904). Legacy database text is never read as a serial.
+  the date part, and `YYYY年MM月DD日` (zero-padded) becomes `YYYY-MM-DD`.
+  Other text, such as `2024/01/02` or `100-01-01`, is kept with an error. Read
+  the workbook with raw cell values, so a cell's number format never changes
+  the result. Raw values carry no cell type, so in a workbook any
+  `DLsite_saledate` value that is digits with an optional fraction, from `1` to
+  `2958465` (9999-12-31), is a serial in the workbook's date system (1900 or
+  1904). Legacy database text is never read as a serial.
 
 ## Workbook Input
 
 - The first worksheet; row 1 is the header. Headers match by trimmed name, in
-  any order. Required: `RJcode`, `标签`, `MEGA链接`, `销售日期`, `声优`, `标题`,
-  `备注`, `类型`, `社团`, `档案大小`, `MP3大小`. A missing one fails the import with
-  `missing_columns`. Extra columns are ignored.
+  any order. Every column below is required; a missing one fails the import
+  with `missing_columns`. Extra columns, such as `File_LRCSize`, are ignored.
+
+  | Column | Field |
+  | --- | --- |
+  | `DLsite_RJcode` | `code` |
+  | `Links_mega` | links |
+  | `DLsite_saledate` | `sale_date` |
+  | `DLsite_CV` | `voice_actors_raw` |
+  | `DLsite_title` | `title` |
+  | `DLsite_Remark` | `note` |
+  | `DLsite_Type` | `work_type` |
+  | `DLsite_Club` | `circle` |
+  | `DLsite_TAG` | `tags_raw` |
+  | `File_SourceSize` | `archive_size_raw`, `archive_size_bytes` |
+  | `File_MP3Size` | `mp3_size_raw`, `mp3_size_bytes` |
+
 - Rows whose cells are all empty are skipped and not counted.
-- `MEGA链接` is JSON: an object whose keys are link groups, each an array of
-  `{"F": file name, "L": URL, "S": size}`. `S` is a non-negative integer or a
-  string of digits. Read groups in document order (a streaming decoder, not a
+- `Links_mega` is JSON: an object whose keys are link groups, each an array of
+  `{"FileNames": file name, "MEGALinks": URL, "Size": size}`. `Size` is a
+  non-negative integer or a string of digits. Read groups in document order (a streaming decoder, not a
   Go map). Errors:
   - Not JSON, or not an object: `invalid_mega_json`. The work's existing links
     stay as they are.
   - A group that is not an array: `invalid_mega_group`; the group is skipped.
-  - An item that is not an object or lacks a valid `F`, `L`, or `S`:
+  - An item that is not an object or lacks a valid `FileNames`, `MEGALinks`, or
+    `Size`:
     `invalid_mega_link_item`; the item is skipped.
   - An empty cell means an empty link set.
 - A code that appears again later in the same file: `duplicate_work_code`; the
@@ -243,6 +261,9 @@ through the same engine, opened read-only:
 - Links: active `download_links` of the work, ordered by `link_group`,
   `link_order`, `id`; `mega_url` becomes `url`. A link with an empty file name
   or URL, or a negative size, is an `invalid_mega_link_item` and is skipped.
+  Legacy links keep their group (`C`), so the first workbook import after a
+  legacy import rewrites each work's link set once; `downloaded_at` carries
+  over by URL.
 - Row numbers in errors are the legacy `works.id`.
 - Downloads: when the legacy `downloads` table has a row with
   `status = 'completed'` for a work, every active link of that work whose

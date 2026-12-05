@@ -60,7 +60,7 @@ func GetOverview(ctx context.Context, db *store.DB) (Overview, error) {
 		if err != nil && err != sql.ErrNoRows {
 			return o, fmt.Errorf("works: overview: %w", err)
 		}
-		o.Index.UpdatedAt = str(finished)
+		o.Index.UpdatedAt = store.StringPtr(finished)
 	}
 	return o, nil
 }

@@ -9,95 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/httpx"
 )
-
-// fake is a Client wired to the fake commands in testdata/fakemega.
-type fake struct {
-	*Client
-	dir   string // command directory
-	state string // FAKE_MEGA_STATE
-}
-
-// newFake copies the fake commands (all, or only those named) into a
-// temporary command directory. Tests that use it cannot run in parallel:
-// the fake reads its settings from the environment. The fakes are shell
-// scripts, so the tests that use them are skipped on Windows and run on
-// Linux and macOS.
-func newFake(t *testing.T, commands ...string) *fake {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake MEGAcmd commands are shell scripts")
-	}
-	fixtures, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, state := t.TempDir(), t.TempDir()
-	if len(commands) == 0 {
-		commands = []string{"whoami", "login", "logout", "df", "version", "get"}
-	}
-	copyExec(t, filepath.Join(fixtures, "fakemega", "fake.sh"), filepath.Join(dir, "fake.sh"))
-	for _, c := range commands {
-		copyExec(t, filepath.Join(fixtures, "fakemega", "mega-"+c), filepath.Join(dir, "mega-"+c))
-	}
-	t.Setenv("FAKE_MEGA_FIXTURES", fixtures)
-	t.Setenv("FAKE_MEGA_STATE", state)
-	t.Setenv("FAKE_MEGA_MODE", "")
-	return &fake{Client: NewClient(Config{CommandDir: dir, Timeout: 10 * time.Second}), dir: dir, state: state}
-}
-
-func copyExec(t *testing.T, from, to string) {
-	t.Helper()
-	b, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, b, 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f *fake) signIn(t *testing.T, email string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(f.state, "session"), []byte(email), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// calls counts how often mega-<name> ran.
-func (f *fake) calls(t *testing.T, name string) int {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(f.state, "calls"))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, line := range strings.Split(string(b), "\n") {
-		if line == name {
-			n++
-		}
-	}
-	return n
-}
-
-// argv returns the arguments of the last mega-<name> call.
-func (f *fake) argv(t *testing.T, name string) []string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(f.state, "argv-"+name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-}
 
 func wantAPIError(t *testing.T, err error, status int, code string) *httpx.Error {
 	t.Helper()
@@ -129,7 +46,7 @@ func TestStatusSignedOut(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, s.CheckedAt); err != nil {
 		t.Fatalf("checkedAt = %q", s.CheckedAt)
 	}
-	if f.calls(t, "df") != 0 {
+	if f.count(t, "df") != 0 {
 		t.Fatal("df ran while signed out")
 	}
 }
@@ -160,23 +77,23 @@ func TestStatusCache(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := f.calls(t, "whoami"); n != 1 {
+	if n := f.count(t, "whoami"); n != 1 {
 		t.Fatalf("whoami ran %d times within the TTL, want 1", n)
 	}
 	if _, err := f.Status(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.calls(t, "whoami"); n != 2 {
+	if n := f.count(t, "whoami"); n != 2 {
 		t.Fatalf("refresh: whoami ran %d times, want 2", n)
 	}
 	now = now.Add(statusTTL)
 	if _, err := f.Status(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.calls(t, "whoami"); n != 3 {
+	if n := f.count(t, "whoami"); n != 3 {
 		t.Fatalf("after the TTL: whoami ran %d times, want 3", n)
 	}
-	if n := f.calls(t, "version"); n != 1 {
+	if n := f.count(t, "version"); n != 1 {
 		t.Fatalf("version ran %d times, want 1 (remembered)", n)
 	}
 }
@@ -339,7 +256,7 @@ func TestLoginValidation(t *testing.T) {
 		_, err := f.Login(context.Background(), req)
 		wantAPIError(t, err, http.StatusBadRequest, "invalid_request")
 	}
-	if n := f.calls(t, "login"); n != 0 {
+	if n := f.count(t, "login"); n != 0 {
 		t.Fatalf("mega-login ran %d times for invalid requests", n)
 	}
 }
@@ -347,7 +264,7 @@ func TestLoginValidation(t *testing.T) {
 func TestLoginTimeout(t *testing.T) {
 	f := newFake(t)
 	f.cfg.Timeout = 300 * time.Millisecond
-	t.Setenv("FAKE_MEGA_MODE", "slow")
+	t.Setenv("FAKE_MEGACMD_MODE", "slow")
 	start := time.Now()
 	_, err := f.Login(context.Background(), LoginRequest{Email: "user@example.com", Password: "pw"})
 	he := wantAPIError(t, err, http.StatusGatewayTimeout, "mega_timeout")
@@ -370,7 +287,7 @@ func TestLoginTimeout(t *testing.T) {
 
 func TestServerDown(t *testing.T) {
 	f := newFake(t)
-	t.Setenv("FAKE_MEGA_MODE", "server-down")
+	t.Setenv("FAKE_MEGACMD_MODE", "server-down")
 	ctx := context.Background()
 	_, err := f.Login(ctx, LoginRequest{Email: "user@example.com", Password: "pw"})
 	wantAPIError(t, err, http.StatusServiceUnavailable, "mega_unavailable")
@@ -438,14 +355,14 @@ func TestLoginWaitsForContext(t *testing.T) {
 	if _, err := f.Logout(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("logout err = %v", err)
 	}
-	if n := f.calls(t, "login") + f.calls(t, "logout"); n != 0 {
+	if n := f.count(t, "login") + f.count(t, "logout"); n != 0 {
 		t.Fatalf("%d commands ran while another operation held the lock", n)
 	}
 }
 
 func TestRunCapsAndDecodesOutput(t *testing.T) {
 	f := newFake(t)
-	t.Setenv("FAKE_MEGA_MODE", "flood")
+	t.Setenv("FAKE_MEGACMD_MODE", "flood")
 	res, err := f.run(context.Background(), "version")
 	if err != nil {
 		t.Fatal(err)

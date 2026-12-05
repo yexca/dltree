@@ -31,9 +31,6 @@
   The box in `get-quota-wait.stderr` follows `printCenteredContents` at 79
   columns; only its first words matter. `docs/design/downloads.md` lists the
   exit code that goes with each `get-*` file.
-- `fakemega/`: fake `mega-*` commands that replay these files for the status
-  and login tests. `fake.sh` keeps a session in `$FAKE_MEGA_STATE` and records
-  each command's arguments there.
-- `fake-megacmd/`: the stateful fake MEGAcmd for downloads, used by the
-  `Get` and transfer tests, by `internal/downloads`, and by integration runs
-  of the image. Its README describes it.
+- `fake-megacmd/`: the one fake MEGAcmd, used by every `internal/mega` test
+  (through `newFake` in `fake_test.go`) and by integration runs of the image. Its login and status texts follow the files
+  above. Its README describes it.

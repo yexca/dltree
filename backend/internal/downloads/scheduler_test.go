@@ -577,8 +577,8 @@ func TestShutdownRequeues(t *testing.T) {
 
 // TestEndToEnd drives a batch through the scheduler with the Go fake: a
 // folder template, several works and files, mixed outcomes, and the files
-// in place at the end. The same run against D1's fake mega-* scripts comes
-// with the integration.
+// in place at the end. Integration runs of the image drive the real client
+// against internal/mega/testdata/fake-megacmd.
 func TestEndToEnd(t *testing.T) {
 	h := newHarness(t)
 	h.setSetting(downloads.KeyFolderTemplate, "{circle}/{sale_year}/{code} {title}")

@@ -9,5 +9,3 @@
 | [Downloads](downloads.md) | Download queue, scheduler, folder template, disk space, MEGAcmd transfers, restart |
 | [Web UI](web-ui.md) | Shell, pages, styling, frontend layout |
 | [Deployment](deployment.md) | Image, compose, startup, CLI in the container |
-| [Tasks](tasks.md) | v1 task split and ownership |
-| [Tasks v2](tasks-v2.md) | v2 task split and ownership |

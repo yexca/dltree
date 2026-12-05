@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/yexca/dltree/backend/internal/store"
 )
 
 // ErrNotFound means the download does not exist.
@@ -217,8 +219,8 @@ func (q *Queue) getTx(ctx context.Context, tx queryer, id int64) (Download, erro
 			&it.Attempts, &exit, &code, &msg, &started, &finished); err != nil {
 			return Download{}, fmt.Errorf("downloads: get items: %w", err)
 		}
-		it.ExitCode, it.ErrorCode, it.Message = i64(exit), str(code), str(msg)
-		it.StartedAt, it.FinishedAt = str(started), str(finished)
+		it.ExitCode, it.ErrorCode, it.Message = store.Int64Ptr(exit), store.StringPtr(code), store.StringPtr(msg)
+		it.StartedAt, it.FinishedAt = store.StringPtr(started), store.StringPtr(finished)
 		switch it.Status {
 		case StatusCompleted:
 			it.DoneBytes = it.SizeBytes
@@ -246,7 +248,7 @@ func scanSummaries(rows *sql.Rows) ([]Summary, error) {
 			&s.CreatedAt, &started, &finished); err != nil {
 			return nil, fmt.Errorf("downloads: scan: %w", err)
 		}
-		s.WorkTitle, s.StartedAt, s.FinishedAt = str(title), str(started), str(finished)
+		s.WorkTitle, s.StartedAt, s.FinishedAt = store.StringPtr(title), store.StringPtr(started), store.StringPtr(finished)
 		out = append(out, s)
 	}
 	if err := rows.Err(); err != nil {
@@ -416,18 +418,4 @@ func (q *Queue) pendingBytes(ctx context.Context, tx queryer) (int64, error) {
 		return 0, fmt.Errorf("downloads: pending bytes: %w", err)
 	}
 	return max(total, 0), nil
-}
-
-func str(s sql.NullString) *string {
-	if !s.Valid {
-		return nil
-	}
-	return &s.String
-}
-
-func i64(n sql.NullInt64) *int64 {
-	if !n.Valid {
-		return nil
-	}
-	return &n.Int64
 }

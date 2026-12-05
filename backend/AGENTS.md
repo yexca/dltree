@@ -11,6 +11,8 @@ section a change needs; the table at the end lists them.
 - `internal/downloads` runs MEGAcmd through its own interface and never
   imports `internal/mega`; `cmd/dltree/serve.go` wires them, so each side is
   tested with a fake of the other.
+- `internal/archtest` enforces these rules in `make backend-check`. A new
+  package needs a row in its `layers` table.
 - SQL lives in the domain package that owns the table, not in handlers.
 - Details: [Repository Layout](../docs/design/overview.md#repository-layout).
 
@@ -22,15 +24,19 @@ section a change needs; the table at the end lists them.
   timeout off the request path.
 - A schema change is a new numbered file in `migrations/`; never edit one that
   has been merged.
-- Times are RFC 3339 UTC text (`store.Now`, `store.Timestamp`).
+- Times are RFC 3339 UTC text (`store.Now`, `store.Timestamp`). Nullable
+  columns become JSON pointers with `store.StringPtr` and `store.Int64Ptr`.
+- A validation error becomes a 400 with `httpx.BadRequestFrom(err)`.
 
 ## Go
 
 - Standard library first: `net/http` routing, `log/slog`, `database/sql` with
   `modernc.org/sqlite`. Add a dependency only when the standard library has no
   reasonable answer, and say why in the commit message.
-- MEGAcmd tests run against recorded outputs and the fake `mega-*` scripts in
-  `internal/mega/testdata/`; tests never call a real MEGA account.
+- MEGAcmd tests run against recorded outputs in `internal/mega/testdata/` and
+  the one fake MEGAcmd, `testdata/fake-megacmd/`, through `newFake`. A new
+  case is a new scenario in that fake, not a second fake. Tests never call a
+  real MEGA account.
 - Slow performance tests check `testing.Short()` and skip; they run under
   `make backend-test-full`.
 

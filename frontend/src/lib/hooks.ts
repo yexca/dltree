@@ -44,6 +44,66 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
   return { ...state, reload };
 }
 
+export type PollOutcome<T> = { ok: true; data: T } | { ok: false; error: unknown };
+
+/**
+ * Polls while `key` is not null. Each round calls `fetcher`, then hands its
+ * answer or failure to `onAnswer`, which keeps whatever state it needs and
+ * returns the wait before the next round, or null to stop. Rounds never
+ * overlap. The first round waits `firstDelayMs`; the returned `poll` aborts
+ * the round in flight and starts one now. A new key starts over.
+ *
+ * For page data reloaded on a timer, use `useQuery` with `useInterval`
+ * instead; this is for polls whose next wait depends on the answer.
+ */
+export function usePolling<T>(
+  key: string | null,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  onAnswer: (outcome: PollOutcome<T>, signal: AbortSignal) => number | null | Promise<number | null>,
+  firstDelayMs = 0,
+): () => void {
+  const fetcherRef = useRef(fetcher);
+  const onAnswerRef = useRef(onAnswer);
+  useLayoutEffect(() => {
+    fetcherRef.current = fetcher;
+    onAnswerRef.current = onAnswer;
+  });
+  const [nonce, setNonce] = useState(0);
+  const now = useRef(false);
+
+  useEffect(() => {
+    if (key === null) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer = 0;
+    const round = async () => {
+      let outcome: PollOutcome<T>;
+      try {
+        outcome = { ok: true, data: await fetcherRef.current(signal) };
+      } catch (error) {
+        outcome = { ok: false, error };
+      }
+      if (signal.aborted) return;
+      const delayMs = await onAnswerRef.current(outcome, signal);
+      if (signal.aborted || delayMs === null) return;
+      timer = window.setTimeout(round, delayMs);
+    };
+    const delayMs = now.current ? 0 : firstDelayMs;
+    now.current = false;
+    if (delayMs > 0) timer = window.setTimeout(round, delayMs);
+    else void round();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [key, nonce, firstDelayMs]);
+
+  return useCallback(() => {
+    now.current = true;
+    setNonce((value) => value + 1);
+  }, []);
+}
+
 /** Calls `callback` every `intervalMs` while enabled; the latest callback is always used. */
 export function useInterval(callback: () => void, intervalMs: number | null) {
   const callbackRef = useRef(callback);

@@ -11,6 +11,11 @@ section a change needs; the table at the end lists them.
 - Pages call the typed client in `src/lib/api.ts`, never `fetch` directly.
   Its types follow the [Admin API](../docs/design/admin-api.md); change the
   spec page with the shape.
+- Page data loads with `useQuery` (plus `useInterval` to reload on a timer);
+  a poll whose next wait depends on the answer uses `usePolling`. All three
+  are in `src/lib/hooks.ts`; lint bans hand-written timers elsewhere.
+- A label and value in a `<dl>` is `DetailRow` or `DetailItem` from
+  `src/components/details.tsx`; add a layout there instead of a local copy.
 - UI primitives in `src/components/ui` are copied from Kikoto and simplified;
   never import from Kikoto.
 - The dev mock in `mock/` (`VITE_MOCK=1`) serves synthetic data shaped like

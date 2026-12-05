@@ -63,13 +63,68 @@
     {
       "files": ["src/**/*.ts", "src/**/*.tsx"],
       "rules": {
-        "no-restricted-globals": ["error", { "name": "fetch", "message": "Call the typed client in lib/api.ts." }]
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call the typed client in lib/api.ts."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          },
+          {
+            "name": "setInterval",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "setTimeout",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          },
+          {
+            "object": "window",
+            "property": "setInterval",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          }
+        ]
       }
     },
     {
       "files": ["src/lib/api.ts"],
       "rules": {
-        "no-restricted-globals": "off"
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "setTimeout",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          },
+          {
+            "name": "setInterval",
+            "message": "Poll with usePolling, or reload page data with useQuery and useInterval (lib/hooks.ts). A one-off UI timer: add its file to the timer allow-list in .oxlintrc.json."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/lib/hooks.ts",
+        "src/components/copy-button.tsx",
+        "src/components/ui/sheet.tsx",
+        "src/components/ui/toast.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call the typed client in lib/api.ts."
+          }
+        ],
+        "no-restricted-properties": "off"
       }
     }
   ]

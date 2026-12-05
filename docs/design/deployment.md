@@ -113,7 +113,9 @@ lists the facts these rest on and the ones a real link must still settle.
 that stand in for MEGAcmd without a network: a link names the file size and
 what goes wrong (`size-50000000-slow`, `gone`, `quota`, ...), transfers
 outlive their `mega-get` clients, and `mega-transfers` lists and cancels them.
-Its README describes it. To run the image against it:
+Login and status answer with MEGAcmd's texts, and a password names the
+failure (`wrongpassword`, `unconfirmed...`, `mfa-...`). Every `internal/mega`
+test uses it. Its README describes it. To run the image against it:
 
 ```bash
 docker run --rm -p 127.0.0.1:7648:7648 \

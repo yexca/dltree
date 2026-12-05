@@ -52,7 +52,7 @@ func TestImportStoresNormalizedWork(t *testing.T) {
 	row := testRow{
 		Code:        "  RJ01000001 ",
 		Tags:        " Example tag A Example tag B ",
-		Links:       `{"C":[{"F":"Example part1.zip","L":"https://mega.example/file/a","S":1000},{"F":"Example part2.zip","L":"https://mega.example/file/b","S":"2000"}]}`,
+		Links:       `{"Document":[{"FileNames":"Example part1.zip","MEGALinks":"https://mega.example/file/a","Size":1000},{"FileNames":"Example part2.zip","MEGALinks":"https://mega.example/file/b","Size":"2000"}]}`,
 		SaleDate:    "2024-01-02 10:00:00",
 		VoiceActors: "Example voice A、Example voice B  Example voice A",
 		Title:       " Example title ",
@@ -181,9 +181,9 @@ func TestRowErrors(t *testing.T) {
 	badJSON := work("RJ01000004")
 	badJSON.Links = "{not json"
 	badGroup := work("RJ01000005")
-	badGroup.Links = `{"C":{"F":"x"},"D":[{"F":"Example.zip","L":"https://mega.example/file/d","S":5}]}`
+	badGroup.Links = `{"C":{"FileNames":"x"},"D":[{"FileNames":"Example.zip","MEGALinks":"https://mega.example/file/d","Size":5}]}`
 	badItem := work("RJ01000006")
-	badItem.Links = `{"C":[{"F":"Example.zip","S":5},{"F":"Example.zip","L":"https://mega.example/file/e","S":5}]}`
+	badItem.Links = `{"Document":[{"FileNames":"Example.zip","Size":5},{"FileNames":"Example.zip","MEGALinks":"https://mega.example/file/e","Size":5}]}`
 	long := work("RJ01000007")
 	long.ArchiveSize = strings.Repeat("x", 3000)
 	rows := []testRow{work("RJ01000001"), missing, badDate, badSize, badJSON, badGroup, badItem, long, {}, work("RJ01000001")}
@@ -280,7 +280,7 @@ func TestMissingColumns(t *testing.T) {
 	db := openTestDB(t)
 	headers := []string{"Extra", colCode, colTitle, colLinks, colSaleDate, colVoiceActors, colNote, colWorkType, colArchiveSize}
 	res := mustFail(t, db, writeWorkbook(t, []testRow{work("RJ01000001")}, headers...), fullSync(), "missing_columns")
-	if res.Message != "missing required columns: 标签, 社团, MP3大小" {
+	if res.Message != "missing required columns: DLsite_Club, DLsite_TAG, File_MP3Size" {
 		t.Fatalf("message = %q", res.Message)
 	}
 	if n := countRows(t, db, `SELECT COUNT(*) FROM works`); n != 0 {

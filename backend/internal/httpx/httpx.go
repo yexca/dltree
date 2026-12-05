@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // Error is an error with an HTTP status and a stable code. Message is shown
@@ -34,6 +35,17 @@ func BadRequest(message string) *Error {
 	return NewError(http.StatusBadRequest, "invalid_request", message)
 }
 func NotFound(message string) *Error { return NewError(http.StatusNotFound, "not_found", message) }
+
+// BadRequestFrom turns a validation error into a 400 whose message is the
+// error's text as a sentence: the first letter upper-case and a final period.
+// The text is shown to clients, so err must not carry paths or secrets.
+func BadRequestFrom(err error) *Error {
+	msg := err.Error()
+	if msg != "" {
+		msg = strings.ToUpper(msg[:1]) + msg[1:]
+	}
+	return BadRequest(msg + ".")
+}
 
 // WriteJSON writes v as JSON with the given status.
 func WriteJSON(w http.ResponseWriter, status int, v any) {

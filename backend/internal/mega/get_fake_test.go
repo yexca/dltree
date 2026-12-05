@@ -7,64 +7,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// dlFake is a Client wired to testdata/fake-megacmd, the stateful fake
-// MEGAcmd whose transfers outlive their mega-get clients.
-type dlFake struct {
-	*Client
-	state string // FAKE_MEGACMD_STATE
-}
-
-// newDownloadFake copies the fake commands into a temporary directory (with
-// the executable bit, whatever the checkout did to it). Tests that use it
-// cannot run in parallel: the fake reads its settings from the environment.
-func newDownloadFake(t *testing.T) *dlFake {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake MEGAcmd commands are shell scripts")
-	}
-	src := filepath.Join("testdata", "fake-megacmd")
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, state := t.TempDir(), t.TempDir()
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "mega-") {
-			copyExec(t, filepath.Join(src, e.Name()), filepath.Join(dir, e.Name()))
-		}
-	}
-	t.Setenv("FAKE_MEGACMD_STATE", state)
-	t.Setenv("FAKE_MEGACMD_MODE", "")
-	f := &dlFake{Client: NewClient(Config{CommandDir: dir, Timeout: 10 * time.Second}), state: state}
-	t.Cleanup(func() {
-		// Leave no fake transfer running behind the test.
-		_ = f.CancelAllDownloads(context.Background())
-	})
-	return f
-}
-
-// calls returns the fake's command lines ("get -- <url> <dir>", ...).
-func (f *dlFake) calls(t *testing.T) []string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(f.state, "calls"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-}
-
 // transfers lists the fake server's running download transfers.
-func (f *dlFake) transfers(t *testing.T) []transfer {
+func (f *fake) transfers(t *testing.T) []transfer {
 	t.Helper()
 	res, err := f.run(context.Background(), "transfers", transfersArgs...)
 	if err != nil || res.ExitCode != 0 {
@@ -76,7 +26,7 @@ func (f *dlFake) transfers(t *testing.T) []transfer {
 // leaveRunning starts a slow download into each dir and ends the clients once
 // their transfers are listed, leaving the transfers running in the fake
 // server, as killed mega-get clients do in MEGAcmd.
-func (f *dlFake) leaveRunning(t *testing.T, dirs ...string) {
+func (f *fake) leaveRunning(t *testing.T, dirs ...string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, len(dirs))
@@ -136,7 +86,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 }
 
 func TestGetDownloads(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	dir := t.TempDir()
 	url := "https://mega.example/file/size-3000000#keykeykey"
 	res, err := f.Get(context.Background(), url, dir)
@@ -167,7 +117,7 @@ func TestGetDownloads(t *testing.T) {
 }
 
 func TestGetProblems(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	cases := []struct {
 		url  string
 		exit int
@@ -223,7 +173,7 @@ func TestGetNotInstalled(t *testing.T) {
 // A transfer that runs into the quota makes MEGAcmd wait, not exit: Get ends
 // the client and cancels the transfer itself.
 func TestGetQuotaWaitStopsAndCancels(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	dir := t.TempDir()
 	start := time.Now()
 	res, err := f.Get(context.Background(), "https://mega.example/file/size-3000000-quota#keykeykey", dir)
@@ -252,7 +202,7 @@ func TestGetQuotaWaitStopsAndCancels(t *testing.T) {
 }
 
 func TestGetContextCancelEndsClient(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -307,7 +257,7 @@ func TestGetContextCancelEndsClient(t *testing.T) {
 
 // clientPID reads the pid the fake mega-get recorded for its transfer into
 // dir.
-func clientPID(t *testing.T, f *dlFake, dir string) int {
+func clientPID(t *testing.T, f *fake, dir string) int {
 	t.Helper()
 	recs, _ := filepath.Glob(filepath.Join(f.state, "transfers", "*"))
 	for _, rec := range recs {
@@ -330,7 +280,7 @@ func clientPID(t *testing.T, f *dlFake, dir string) int {
 }
 
 func TestCancelDownloadToByDestination(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	base := t.TempDir()
 	// Twelve transfers: MEGAcmd lists ten unless told otherwise. d1 and d10
 	// share a prefix; d3 is a directory inside base/sub.
@@ -373,7 +323,7 @@ func TestCancelDownloadToByDestination(t *testing.T) {
 }
 
 func TestCancelErrorsCarryNoPath(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	dir := filepath.Join(t.TempDir(), "secret-folder-name")
 	t.Setenv("FAKE_MEGACMD_MODE", "server-down")
 	for _, err := range []error{f.CancelDownloadTo(context.Background(), dir), f.CancelAllDownloads(context.Background())} {
@@ -389,7 +339,7 @@ func TestCancelErrorsCarryNoPath(t *testing.T) {
 
 // The URL, its key, and its handle never reach a returned or logged string.
 func TestGetRedactsLinkEverywhere(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	logs := captureLogs(t)
 	const handle, key = "badlinkHANDLE", "SECRETKEY0123456789"
 	url := "https://mega.example/file/" + handle + "#" + key
@@ -418,7 +368,7 @@ func TestGetRedactsLinkEverywhere(t *testing.T) {
 }
 
 func TestBeforeLogout(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	ctx := context.Background()
 	if _, err := f.Login(ctx, LoginRequest{Email: "user@example.com", Password: "pw"}); err != nil {
 		t.Fatal(err)
@@ -471,7 +421,7 @@ func TestBeforeLogout(t *testing.T) {
 }
 
 func TestStatusListsDownloadCommands(t *testing.T) {
-	f := newDownloadFake(t)
+	f := newFake(t)
 	s, err := f.Status(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)

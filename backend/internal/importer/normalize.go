@@ -148,7 +148,27 @@ func normalizeSaleDate(raw string, serialOK, date1904 bool) (sql.NullString, boo
 	if d, ok := datePrefix(s); ok {
 		return sql.NullString{String: d, Valid: true}, true
 	}
+	if d, ok := cjkDate(s); ok {
+		return sql.NullString{String: d, Valid: true}, true
+	}
 	return text, false
+}
+
+// cjkDate accepts YYYY年MM月DD日 (zero-padded) and returns YYYY-MM-DD.
+func cjkDate(s string) (string, bool) {
+	y, rest, ok := strings.Cut(s, "年")
+	if !ok || len(y) != 4 || !allDigits(y) {
+		return "", false
+	}
+	m, rest, ok := strings.Cut(rest, "月")
+	if !ok || len(m) != 2 || !allDigits(m) {
+		return "", false
+	}
+	d, rest, ok := strings.Cut(rest, "日")
+	if !ok || rest != "" || len(d) != 2 || !allDigits(d) {
+		return "", false
+	}
+	return y + "-" + m + "-" + d, true
 }
 
 // isDecimal reports whether s is digits with an optional fraction.

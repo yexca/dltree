@@ -1,11 +1,10 @@
 # Fake MEGAcmd
 
-A stateful stand-in for MEGAcmd's download commands, for `internal/mega`'s
-tests, `internal/downloads`' end-to-end test, and integration runs of the
-image. It never touches the network. Each `mega-*` script runs
-`mega-exec <command> <args>`, as the real ones do; `mega-exec` is bash and
-needs only coreutils and `sed`, so it runs in the DLTree image, on Linux, and
-on macOS.
+A stateful stand-in for MEGAcmd: the one fake for every `internal/mega` test
+and for integration runs of the image. It never touches the network. Each
+`mega-*` script runs `mega-exec <command> <args>`, as the real ones do;
+`mega-exec` is bash and needs only coreutils and `sed`, so it runs in the
+DLTree image, on Linux, and on macOS.
 
 Point `DLTREE_MEGACMD_DIR` (or `mega.Config.CommandDir`) at a copy of this
 directory whose files are executable. Git keeps them `100755`; tests copy them
@@ -21,11 +20,12 @@ docker run ... -v "$PWD/backend/internal/mega/testdata/fake-megacmd:/fake-megacm
 | Variable | Meaning |
 | --- | --- |
 | `FAKE_MEGACMD_STATE` | Writable directory for the fake's state; default `${TMPDIR:-/tmp}/fake-megacmd-state`. Tests give each fake its own. |
-| `FAKE_MEGACMD_MODE` | `server-down`: every command prints MEGAcmd's "Unable to connect to service" texts and exits 255. |
+| `FAKE_MEGACMD_MODE` | `server-down`: every command prints MEGAcmd's "Unable to connect to service" texts and exits 255. `slow`: every command sleeps 30 seconds, past any test timeout. `flood`: `mega-version` prints 20,000 bytes and invalid UTF-8. |
 
 The state directory holds `calls` (one line per command: the command name and
 its arguments, links included, since this is test data), `session` (the
-signed-in email), and `transfers/<tag>/`, one directory per transfer (`dest`,
+signed-in email), `argv-<command>` (the last call's arguments, one per
+line), and `transfers/<tag>/`, one directory per transfer (`dest`,
 `name`, `size`, `written`, `tmp`, `client` and `pid`, `state`).
 
 ## `mega-get [-q] [-m] [--] <link> [<dir>]`
@@ -78,10 +78,20 @@ print `Download failed. error code: Incomplete` and exit 13, as MEGAcmd does.
 
 ## Other commands
 
-`mega-version` prints `MEGAcmd version: 2.7.1.1: code 2070101`. `mega-login
-[--auth-code=N] [--] <email> <password>` signs in with any password except
-`wrongpassword` (exit 9); signed in already is exit 54. `mega-whoami` and
-`mega-df` answer as MEGAcmd does signed in and signed out (exit 57).
+`mega-version` prints `MEGAcmd version: 2.7.1.1: code 2070101`. `mega-whoami`
+and `mega-df` answer as MEGAcmd does signed in and signed out (exit 57);
+signed in, `mega-df` prints `../derived/df-signed-in.stdout`.
+
+`mega-login [--auth-code=N] [--] <email> <password>` signs in, except when
+signed in already (exit 54) or when the password asks for a failure, with
+the texts in `../observed` and `../derived`:
+
+| Password | Behavior |
+| --- | --- |
+| `wrongpassword` | `Login failed: invalid email or password`, exit 9. |
+| `unconfirmed...` | `Login failed: unconfirmed account. ...`, exit 13. |
+| `echo-secret...` | A failure whose text repeats the password, exit 1, for redaction tests. |
+| `mfa-...` | Without `--auth-code`, the code prompt, then `Failed to Login: Invalid argument` once stdin ends, exit 2. A code other than `123456`: `Login failed: incorrect authentication`, exit 7. |
 `mega-logout` cancels every transfer, as MEGAcmd's logout tears down the
 SDK's transfer queues, and prints `Logging out...`. The first command for a
 state directory prints MEGAcmd's `[Initiating MEGAcmd server in background.

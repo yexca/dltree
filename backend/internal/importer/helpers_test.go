@@ -53,12 +53,12 @@ func work(code string) testRow {
 }
 
 func linksJSON(code string, n int) string {
-	s := `{"C":[`
+	s := `{"Document":[`
 	for i := range n {
 		if i > 0 {
 			s += ","
 		}
-		s += fmt.Sprintf(`{"F":"%s part%d.zip","L":"https://mega.example/file/%s-%d","S":%d}`, code, i+1, code, i, 1000*(i+1))
+		s += fmt.Sprintf(`{"FileNames":"%s part%d.zip","MEGALinks":"https://mega.example/file/%s-%d","Size":%d}`, code, i+1, code, i, 1000*(i+1))
 	}
 	return s + "]}"
 }

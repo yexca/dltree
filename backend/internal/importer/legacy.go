@@ -136,15 +136,15 @@ func (ls *legacySource) Next() (sourceRow, bool, error) {
 	if row.Code.Valid {
 		for _, l := range links {
 			if !l.fileName.Valid || normalizeText(l.fileName.String).String == "" {
-				row.addLinkError(l, "MEGA link item is missing F file name.")
+				row.addLinkError(l, msgLinkNoFileName)
 				continue
 			}
 			if !l.url.Valid || normalizeText(l.url.String).String == "" {
-				row.addLinkError(l, "MEGA link item is missing L URL.")
+				row.addLinkError(l, msgLinkNoURL)
 				continue
 			}
 			if !l.sizeBytes.Valid || l.sizeBytes.Int64 < 0 {
-				row.addLinkError(l, "MEGA link item S must be a non-negative integer.")
+				row.addLinkError(l, msgLinkBadSize)
 				continue
 			}
 			row.Links.Links = append(row.Links.Links, link{

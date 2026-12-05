@@ -21,7 +21,7 @@ type link struct {
 	Size     int64
 }
 
-// linkParse is the result of parsing one MEGA链接 cell.
+// linkParse is the result of parsing one Links_mega cell.
 type linkParse struct {
 	Links []link
 	// RootValid is false when the cell is not JSON or not an object; the
@@ -30,7 +30,7 @@ type linkParse struct {
 	Errors    []rowError
 }
 
-// parseLinks parses the MEGA链接 JSON. Groups and items keep document order.
+// parseLinks parses the Links_mega JSON. Groups and items keep document order.
 func parseLinks(raw string) linkParse {
 	text := normalizeText(raw)
 	if !text.Valid {
@@ -111,23 +111,31 @@ func firstByte(b []byte) byte {
 	return b[0]
 }
 
-// parseLinkItem reads one {"F", "L", "S"} item. msg is set when it is invalid.
+// Messages of an invalid_mega_link_item, shared with the legacy source.
+const (
+	msgLinkNoFileName = "MEGA link item is missing the FileNames file name."
+	msgLinkNoURL      = "MEGA link item is missing the MEGALinks URL."
+	msgLinkBadSize    = "MEGA link item Size must be a non-negative integer."
+)
+
+// parseLinkItem reads one {"FileNames", "MEGALinks", "Size"} item. msg is
+// set when it is invalid.
 func parseLinkItem(raw json.RawMessage) (link, string) {
 	var fields map[string]json.RawMessage
 	if firstByte(raw) != '{' || json.Unmarshal(raw, &fields) != nil {
 		return link{}, "MEGA link item must be an object."
 	}
-	name, ok := jsonText(fields["F"])
+	name, ok := jsonText(fields["FileNames"])
 	if !ok {
-		return link{}, "MEGA link item is missing F file name."
+		return link{}, msgLinkNoFileName
 	}
-	url, ok := jsonText(fields["L"])
+	url, ok := jsonText(fields["MEGALinks"])
 	if !ok {
-		return link{}, "MEGA link item is missing L URL."
+		return link{}, msgLinkNoURL
 	}
-	size, ok := jsonSize(fields["S"])
+	size, ok := jsonSize(fields["Size"])
 	if !ok {
-		return link{}, "MEGA link item S must be a non-negative integer."
+		return link{}, msgLinkBadSize
 	}
 	return link{FileName: name, URL: url, Size: size}, ""
 }

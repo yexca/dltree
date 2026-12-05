@@ -98,6 +98,7 @@ backend/
     downloads/           download queue: requests, scheduler, folder template, disk space
     workindex/           /work-index/v1 handler
     httpapi/             server composition, middleware, admin handlers
+    archtest/            test that enforces the dependency direction below
 frontend/                React + TypeScript + Vite + Tailwind SPA
 docs/design/             these design documents
 Dockerfile, docker-compose.yml, Makefile, VERSION
@@ -108,6 +109,8 @@ workindex, importer, downloads) -> (store, httpx, tokens, config)`. A domain
 package never imports `httpapi`. `downloads` runs MEGAcmd through a small
 interface of its own that `mega.Client` satisfies, and `cmd/dltree/serve.go`
 wires them together, so either side is tested with a fake of the other.
+`internal/archtest` fails the tests when an import breaks these rules or a
+new package has no layer.
 
 ## Configuration
 

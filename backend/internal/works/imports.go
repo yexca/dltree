@@ -54,7 +54,7 @@ func scanImport(r rowScanner) (ImportSummary, error) {
 		&s.AllowLargeRemoval, &s.Status, &code, &msg, &s.StartedAt, &finished,
 		&s.Stats.TotalRows, &s.Stats.Inserted, &s.Stats.Updated, &s.Stats.Unchanged, &s.Stats.Restored,
 		&s.Stats.Removed, &s.Stats.LinkSetsChanged, &s.Stats.Errors, &s.Stats.IndexChanged)
-	s.SourceSize, s.ErrorCode, s.Message, s.FinishedAt = i64(size), str(code), str(msg), str(finished)
+	s.SourceSize, s.ErrorCode, s.Message, s.FinishedAt = store.Int64Ptr(size), store.StringPtr(code), store.StringPtr(msg), store.StringPtr(finished)
 	return s, err
 }
 
@@ -207,7 +207,7 @@ func scanImportError(r rowScanner) (ImportError, error) {
 	var row sql.NullInt64
 	var code, raw sql.NullString
 	err := r.Scan(&e.ID, &row, &code, &e.ErrorType, &e.Message, &raw)
-	e.RowNumber, e.WorkCode, e.RawValue = i64(row), str(code), str(raw)
+	e.RowNumber, e.WorkCode, e.RawValue = store.Int64Ptr(row), store.StringPtr(code), store.StringPtr(raw)
 	return e, err
 }
 

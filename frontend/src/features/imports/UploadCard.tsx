@@ -16,7 +16,7 @@ import { api, ApiError, uploadImport, type ImportSummary, type Job, type Upload 
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
 import { formatBytes, formatNumber, formatPercent } from "@/lib/format";
-import { useQuery } from "@/lib/hooks";
+import { usePolling, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 import { resultCounts, useImportLabels } from "./labels";
@@ -51,11 +51,6 @@ export function UploadCard({ onFinished }: { onFinished: () => void }) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<UploadHandle | null>(null);
-  // Stable handles for the polling effect, which must not restart on re-render.
-  const handlesRef = useRef({ onFinished, toast, t, refreshActive: activeJob.refresh });
-  useEffect(() => {
-    handlesRef.current = { onFinished, toast, t, refreshActive: activeJob.refresh };
-  });
   const finishedJobs = useRef(new Set<string>());
 
   const busy = phase.kind === "uploading" || phase.kind === "job";
@@ -72,51 +67,41 @@ export function UploadCard({ onFinished }: { onFinished: () => void }) {
 
   // Poll the job every second until it finishes.
   const followedJobId = phase.kind === "job" ? phase.job.id : null;
-  useEffect(() => {
-    if (!followedJobId) return;
-    let stopped = false;
-    let timer = 0;
-    const finish = async (job: Job) => {
-      finishedJobs.current.add(job.id);
-      let summary: ImportSummary | null = null;
-      if (job.importId !== null) summary = await api.import(job.importId).catch(() => null);
-      if (stopped) return;
-      setPhase({ kind: "done", job, summary });
-      const { toast, t, refreshActive, onFinished } = handlesRef.current;
-      if (job.status === "completed") toast.success(t("imports.upload.toastCompleted", { name: job.sourceName }));
-      else if (job.error?.code === "large_removal")
-        toast.warning(t("imports.upload.toastFailed", { name: job.sourceName }));
-      else toast.error(t("imports.upload.toastFailed", { name: job.sourceName }));
-      refreshActive();
-      onFinished();
-    };
-    const poll = async () => {
-      try {
-        const job = await api.job(followedJobId);
-        if (stopped) return;
+  const finish = async (job: Job, signal: AbortSignal) => {
+    finishedJobs.current.add(job.id);
+    let summary: ImportSummary | null = null;
+    if (job.importId !== null) summary = await api.import(job.importId).catch(() => null);
+    if (signal.aborted) return;
+    setPhase({ kind: "done", job, summary });
+    if (job.status === "completed") toast.success(t("imports.upload.toastCompleted", { name: job.sourceName }));
+    else if (job.error?.code === "large_removal")
+      toast.warning(t("imports.upload.toastFailed", { name: job.sourceName }));
+    else toast.error(t("imports.upload.toastFailed", { name: job.sourceName }));
+    activeJob.refresh();
+    onFinished();
+  };
+  usePolling(
+    followedJobId,
+    (signal) => api.job(followedJobId ?? "", signal),
+    async (outcome, signal) => {
+      if (outcome.ok) {
+        const job = outcome.data;
         if (job.status === "completed" || job.status === "failed") {
-          await finish(job);
-          return;
+          await finish(job, signal);
+          return null;
         }
         setPhase((current) => (current.kind === "job" && current.job.id === job.id ? { kind: "job", job } : current));
-      } catch (error) {
-        if (stopped) return;
-        if (error instanceof ApiError && error.code === "not_found") {
-          // The server dropped the job: the history has the outcome.
-          finishedJobs.current.add(followedJobId);
-          setPhase({ kind: "idle" });
-          handlesRef.current.onFinished();
-          return;
-        }
+      } else if (outcome.error instanceof ApiError && outcome.error.code === "not_found" && followedJobId) {
+        // The server dropped the job: the history has the outcome.
+        finishedJobs.current.add(followedJobId);
+        setPhase({ kind: "idle" });
+        onFinished();
+        return null;
       }
-      if (!stopped) timer = window.setTimeout(poll, jobPollMs);
-    };
-    timer = window.setTimeout(poll, jobPollMs);
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [followedJobId]);
+      return jobPollMs;
+    },
+    jobPollMs,
+  );
 
   const start = async (overrides: { allowLargeRemoval?: boolean } = {}) => {
     if (!file || busy) return;
@@ -131,7 +116,7 @@ export function UploadCard({ onFinished }: { onFinished: () => void }) {
       const job = await upload.done;
       setPhase({ kind: "job", job });
       activeJob.refresh();
-      handlesRef.current.onFinished();
+      onFinished();
     } catch (error) {
       if (error instanceof ApiError && error.code === "aborted") return;
       setPhase({ kind: "rejected", error });

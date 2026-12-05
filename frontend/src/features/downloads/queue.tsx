@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, type QueueStatus } from "@/lib/api";
+import { usePolling } from "@/lib/hooks";
 
 type QueueContextValue = {
   /** The last QueueStatus, or null before the first answer. */
@@ -40,42 +41,31 @@ export function queueBusy(status: QueueStatus | null): boolean {
 export function QueueProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<QueueStatus | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [tick, setTick] = useState(0);
-  const timer = useRef(0);
   const busy = useRef(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .downloadQueue(controller.signal)
-      .then((next) => {
-        setStatus(next);
+  const refresh = usePolling(
+    "download-queue",
+    (signal) => api.downloadQueue(signal),
+    (outcome) => {
+      if (outcome.ok) {
+        setStatus(outcome.data);
         setError(null);
-        busy.current = queueBusy(next);
-      })
-      .catch((caught: unknown) => {
-        if (!controller.signal.aborted) setError(caught);
-      })
-      .finally(() => {
-        if (controller.signal.aborted) return;
-        timer.current = window.setTimeout(
-          () => setTick((value) => value + 1),
-          busy.current ? activeIntervalMs : idleIntervalMs,
-        );
-      });
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer.current);
-    };
-  }, [tick]);
-
-  const refresh = useCallback(() => setTick((value) => value + 1), []);
-  const set = useCallback((next: QueueStatus) => {
-    setStatus(next);
-    setError(null);
-    busy.current = queueBusy(next);
-    setTick((value) => value + 1);
-  }, []);
+        busy.current = queueBusy(outcome.data);
+      } else {
+        setError(outcome.error);
+      }
+      return busy.current ? activeIntervalMs : idleIntervalMs;
+    },
+  );
+  const set = useCallback(
+    (next: QueueStatus) => {
+      setStatus(next);
+      setError(null);
+      busy.current = queueBusy(next);
+      refresh();
+    },
+    [refresh],
+  );
   const value = useMemo(() => ({ status, error, refresh, set }), [status, error, refresh, set]);
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }

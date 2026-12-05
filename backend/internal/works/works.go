@@ -258,8 +258,8 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 			rows.Close()
 			return out, fmt.Errorf("works: list: %w", err)
 		}
-		it.Title, it.Circle, it.WorkType, it.SaleDate = str(title), str(circle), str(wtype), str(sale)
-		it.SizeBytes = i64(size)
+		it.Title, it.Circle, it.WorkType, it.SaleDate = store.StringPtr(title), store.StringPtr(circle), store.StringPtr(wtype), store.StringPtr(sale)
+		it.SizeBytes = store.Int64Ptr(size)
 		it.VoiceActors = []string{}
 		out.Items[index[id]] = it
 	}
@@ -450,11 +450,11 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		if err != nil {
 			return err
 		}
-		d.Title, d.Circle, d.VoiceActorsRaw, d.Tags = str(title), str(circle), str(vaRaw), str(tags)
-		d.WorkType, d.SaleDate, d.Note, d.DeletedAt = str(wtype), str(sale), str(note), str(deletedAt)
-		d.ArchiveSize = Size{Raw: str(aRaw), Bytes: i64(aBytes)}
-		d.MP3Size = Size{Raw: str(mRaw), Bytes: i64(mBytes)}
-		d.SizeBytes = i64(size)
+		d.Title, d.Circle, d.VoiceActorsRaw, d.Tags = store.StringPtr(title), store.StringPtr(circle), store.StringPtr(vaRaw), store.StringPtr(tags)
+		d.WorkType, d.SaleDate, d.Note, d.DeletedAt = store.StringPtr(wtype), store.StringPtr(sale), store.StringPtr(note), store.StringPtr(deletedAt)
+		d.ArchiveSize = Size{Raw: store.StringPtr(aRaw), Bytes: store.Int64Ptr(aBytes)}
+		d.MP3Size = Size{Raw: store.StringPtr(mRaw), Bytes: store.Int64Ptr(mBytes)}
+		d.SizeBytes = store.Int64Ptr(size)
 		return nil
 	}
 	err = scan(tx.QueryRowContext(ctx, cols+`WHERE code = ?`, code))
@@ -505,7 +505,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 			&downloadedAt, &downloadID, &itemID, &itemStatus); err != nil {
 			return Detail{}, fmt.Errorf("works: get links: %w", err)
 		}
-		l.DownloadedAt = str(downloadedAt)
+		l.DownloadedAt = store.StringPtr(downloadedAt)
 		if itemID.Valid {
 			l.ActiveDownload = &ActiveDownload{DownloadID: downloadID.Int64, ItemID: itemID.Int64, Status: itemStatus.String}
 		}
@@ -515,18 +515,4 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		return Detail{}, fmt.Errorf("works: get links: %w", err)
 	}
 	return d, nil
-}
-
-func str(s sql.NullString) *string {
-	if !s.Valid {
-		return nil
-	}
-	return &s.String
-}
-
-func i64(n sql.NullInt64) *int64 {
-	if !n.Valid {
-		return nil
-	}
-	return &n.Int64
 }

@@ -14,9 +14,3 @@ The root [`AGENTS.md`](../AGENTS.md) invariants apply here.
 - Examples use synthetic data only: codes such as `RJ01000001`, URLs on
   `mega.example`, names such as "Example circle".
 - Keep heading text stable; agent guides link to sections by anchor.
-
-## Task Pages
-
-[Tasks](design/tasks.md) and [Tasks v2](design/tasks-v2.md) split v1 and v2
-into parallel tasks and say which paths each one owns. Read them only when you
-hold one of those tasks.

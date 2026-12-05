@@ -38,12 +38,12 @@ func downloadedCount(t *testing.T, db *store.DB, code string) int {
 }
 
 func linkSet(urls ...string) string {
-	s := `{"C":[`
+	s := `{"Document":[`
 	for i, u := range urls {
 		if i > 0 {
 			s += ","
 		}
-		s += `{"F":"Example ` + u + `.zip","L":"https://mega.example/file/` + u + `","S":100}`
+		s += `{"FileNames":"Example ` + u + `.zip","MEGALinks":"https://mega.example/file/` + u + `","Size":100}`
 	}
 	return s + "]}"
 }

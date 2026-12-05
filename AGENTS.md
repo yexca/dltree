@@ -57,8 +57,6 @@ shape.
   approval or fails, stop and ask; never disable or bypass signing.
 - Work on your task branch; `main` changes only through the PM's merges.
   Never push.
-- If you hold a v1 or v2 task, its paths and rules are in
-  [Tasks](docs/design/tasks.md) or [Tasks v2](docs/design/tasks-v2.md).
 
 ## Documentation
 

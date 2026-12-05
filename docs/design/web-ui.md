@@ -230,13 +230,19 @@ frontend/src/
   pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Mega, Settings, SignIn
   features/     works/ (list state <-> URL, table, drawer, selection), imports/ (upload, job polling),
                 downloads/ (queue polling, progress, request dialog)
-  components/ui primitives copied from Kikoto
-  lib/          api client (fetch wrapper, X-DLTree-Request header, error type), format (bytes, dates, numbers), i18n setup
+  components/   page parts shared across pages (page header, detail rows, copy button); ui/ primitives copied from Kikoto
+  lib/          api client (fetch wrapper, X-DLTree-Request header, error type), hooks (useQuery, usePolling,
+                useInterval), format (bytes, dates, numbers), i18n setup
   i18n/en.json  every UI string
 ```
 
 - `lib/api.ts` holds typed functions for every route in the Admin API and the
   response types; pages never call `fetch` directly.
+- Page data loads with `useQuery`; a page that reloads on a timer adds
+  `useInterval`. A poll whose next wait depends on the answer (the active job,
+  the download queue, a followed import job) uses `usePolling`. Lint bans
+  `setTimeout` and `setInterval` outside `lib/hooks.ts` and a short list of
+  UI timers.
 - Package manager: npm, as in Kikoto, with a committed `package-lock.json`.
   Node 24 (`.nvmrc`).
 - Tests (Vitest): the works URL-state parser and serializer, the byte and date

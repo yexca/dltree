@@ -463,7 +463,7 @@ func (q *Queue) FolderPreview(ctx context.Context, tmpl *string, code string) (s
 		t = s.FolderTemplate
 	}
 	if err := ValidateTemplate(t); err != nil {
-		return "", httpx.BadRequest(capitalize(err.Error()) + ".")
+		return "", httpx.BadRequestFrom(err)
 	}
 	w := ExampleWork
 	if code != "" {
@@ -482,13 +482,6 @@ func (q *Queue) FolderPreview(ctx context.Context, tmpl *string, code string) (s
 		}
 	}
 	return RenderFolder(t, w)
-}
-
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // refreshDownload sets a download's status from its items

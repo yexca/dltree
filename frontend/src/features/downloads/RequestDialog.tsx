@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { DetailRow } from "@/components/details";
 import { Notice } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -14,15 +15,6 @@ import { api, type DownloadRequestResult, type WorkListItem } from "@/lib/api";
 import { useErrorText } from "@/lib/errorText";
 import { formatBytes, formatNumber } from "@/lib/format";
 import { locale } from "@/lib/i18n";
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium tabular">{children}</dd>
-    </div>
-  );
-}
 
 /**
  * The confirm dialog for the Works selection: what is still to download, the
@@ -107,25 +99,27 @@ export function RequestDialog({
       />
       <DialogBody className="space-y-3">
         <dl className="divide-y">
-          <Row label={t("works.request.works")}>
+          <DetailRow layout="figure" label={t("works.request.works")}>
             {t("works.request.worksOf", {
               count: summary.works,
               formatted: formatNumber(summary.works, lng),
               total: formatNumber(works.length, lng),
             })}
-          </Row>
-          <Row label={t("works.request.files")}>{formatNumber(summary.files, lng)}</Row>
-          <Row label={t("works.request.size")}>
+          </DetailRow>
+          <DetailRow layout="figure" label={t("works.request.files")}>
+            {formatNumber(summary.files, lng)}
+          </DetailRow>
+          <DetailRow layout="figure" label={t("works.request.size")}>
             {summary.estimated
               ? t("works.request.about", { size: formatBytes(summary.bytes, lng) })
               : formatBytes(summary.bytes, lng)}
-          </Row>
-          <Row label={t("works.request.free")}>
+          </DetailRow>
+          <DetailRow layout="figure" label={t("works.request.free")}>
             {queue.status ? disk ? formatBytes(disk.freeBytes, lng) : "—" : <Skeleton className="ml-auto h-4 w-16" />}
-          </Row>
-          <Row label={t("works.request.pending")}>
+          </DetailRow>
+          <DetailRow layout="figure" label={t("works.request.pending")}>
             {queue.status ? formatBytes(pendingBytes, lng) : <Skeleton className="ml-auto h-4 w-16" />}
-          </Row>
+          </DetailRow>
         </dl>
         {summary.works === 0 ? <Notice tone="info">{t("works.request.nothing")}</Notice> : null}
         {lowSpace && summary.works > 0 && !error ? (

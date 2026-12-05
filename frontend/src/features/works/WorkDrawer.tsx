@@ -1,8 +1,9 @@
 import { Download, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Link } from "@/app/router";
+import { DetailRow } from "@/components/details";
 import { CopyButton, CopyIconButton } from "@/components/copy-button";
 import { ErrorCard } from "@/components/feedback";
 import { Badge } from "@/components/ui/badge";
@@ -84,15 +85,6 @@ export function WorkDrawer({
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
-
 function FilterButton({ value, title, onClick }: { value: string; title: string; onClick: () => void }) {
   return (
     <button
@@ -136,7 +128,7 @@ function WorkDetailBody({
       ) : null}
 
       <dl className="mt-4 divide-y border-y">
-        <Row label={t("works.drawer.circle")}>
+        <DetailRow layout="side" label={t("works.drawer.circle")}>
           {work.circle ? (
             <FilterButton
               value={work.circle}
@@ -146,8 +138,8 @@ function WorkDetailBody({
           ) : (
             "—"
           )}
-        </Row>
-        <Row label={t("works.drawer.voiceActors")}>
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.voiceActors")}>
           {work.voiceActors.length ? (
             <span className="flex flex-wrap gap-x-3 gap-y-1">
               {work.voiceActors.map((name) => (
@@ -162,15 +154,23 @@ function WorkDetailBody({
           ) : (
             (work.voiceActorsRaw ?? "—")
           )}
-        </Row>
-        <Row label={t("works.drawer.saleDate")}>{formatSaleDate(work.saleDate, lng)}</Row>
-        <Row label={t("works.drawer.tags")}>{work.tags || "—"}</Row>
-        <Row label={t("works.drawer.note")}>
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.saleDate")}>
+          {formatSaleDate(work.saleDate, lng)}
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.tags")}>
+          {work.tags || "—"}
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.note")}>
           {work.note ? <span className="whitespace-pre-wrap">{work.note}</span> : "—"}
-        </Row>
-        <Row label={t("works.drawer.archiveSize")}>{sizeText(work.archiveSize, lng)}</Row>
-        <Row label={t("works.drawer.mp3Size")}>{sizeText(work.mp3Size, lng)}</Row>
-        <Row label={t("works.drawer.firstImport")}>
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.archiveSize")}>
+          {sizeText(work.archiveSize, lng)}
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.mp3Size")}>
+          {sizeText(work.mp3Size, lng)}
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.firstImport")}>
           {work.firstImportId !== null ? (
             <Link href={`/imports/${work.firstImportId}`} className="font-medium text-primary hover:underline">
               {t("works.drawer.importNumber", { id: work.firstImportId })}
@@ -178,8 +178,8 @@ function WorkDetailBody({
           ) : (
             "—"
           )}
-        </Row>
-        <Row label={t("works.drawer.lastImport")}>
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.lastImport")}>
           {work.lastImportId !== null ? (
             <Link href={`/imports/${work.lastImportId}`} className="font-medium text-primary hover:underline">
               {t("works.drawer.importNumber", { id: work.lastImportId })}
@@ -187,11 +187,15 @@ function WorkDetailBody({
           ) : (
             "—"
           )}
-        </Row>
-        <Row label={t("works.drawer.changedRevision")}>
+        </DetailRow>
+        <DetailRow layout="side" label={t("works.drawer.changedRevision")}>
           <span className="tabular">{formatNumber(work.changedRevision, lng)}</span>
-        </Row>
-        {work.deleted ? <Row label={t("works.drawer.removedAt")}>{formatDateTime(work.deletedAt, lng)}</Row> : null}
+        </DetailRow>
+        {work.deleted ? (
+          <DetailRow layout="side" label={t("works.drawer.removedAt")}>
+            {formatDateTime(work.deletedAt, lng)}
+          </DetailRow>
+        ) : null}
       </dl>
 
       <FilesSection work={work} onRequested={onRequested} />
