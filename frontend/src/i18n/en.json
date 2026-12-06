@@ -148,6 +148,8 @@
       "selectFile": "Select {{name}}",
       "downloaded": "Downloaded",
       "downloadedAt": "Downloaded {{date}}",
+      "par2": "par2",
+      "par2Hint": "Recovery file: not checked by default and not counted as a file of the work",
       "download": "Download",
       "downloadSize": "Download ({{size}})",
       "queuedFiles_one": "Queued {{count}} file",
@@ -326,7 +328,7 @@
     "skipReason": {
       "already_downloaded": "Already downloaded",
       "already_queued": "Already in the queue",
-      "no_links": "No files"
+      "no_links": "No files to download"
     },
     "queue": {
       "title": "Queue",

@@ -50,7 +50,7 @@ var sortColumns = map[string]string{
 // ValidSort reports whether s is a known sort key.
 func ValidSort(s string) bool { _, ok := sortColumns[s]; return ok }
 
-// Download filter values.
+// Download filter values. They count the links that are not .par2 files.
 const (
 	DownloadNone     = "none"     // has links, none downloaded
 	DownloadPartial  = "partial"  // some downloaded
@@ -74,11 +74,11 @@ const activeDownloadsClause = `w.id IN (SELECT d.work_id FROM downloads d WHERE 
 func downloadClause(w *where, d string) {
 	switch d {
 	case DownloadNone:
-		w.add("w.link_count > 0 AND w.downloaded_link_count = 0")
+		w.add("w.link_count > w.par2_link_count AND w.downloaded_link_count = 0")
 	case DownloadPartial:
-		w.add("w.downloaded_link_count > 0 AND w.downloaded_link_count < w.link_count")
+		w.add("w.downloaded_link_count > 0 AND w.downloaded_link_count < w.link_count - w.par2_link_count")
 	case DownloadComplete:
-		w.add("w.link_count > 0 AND w.downloaded_link_count >= w.link_count")
+		w.add("w.link_count > w.par2_link_count AND w.downloaded_link_count >= w.link_count - w.par2_link_count")
 	case DownloadActive:
 		w.add(activeDownloadsClause)
 	}
@@ -112,7 +112,10 @@ type ListItem struct {
 	SizeBytes   *int64   `json:"sizeBytes"`
 	LinkCount   int64    `json:"linkCount"`
 	LinkBytes   int64    `json:"linkBytes"`
-	// DownloadedLinkCount counts active links with downloadedAt set.
+	// Par2LinkCount counts active links that are .par2 files.
+	Par2LinkCount int64 `json:"par2LinkCount"`
+	// DownloadedLinkCount counts active links that are not .par2 files and
+	// have downloadedAt set.
 	DownloadedLinkCount int64 `json:"downloadedLinkCount"`
 	// DownloadActive is true while the work has a queued or running download.
 	DownloadActive bool   `json:"downloadActive"`
@@ -243,7 +246,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 	}
 	out.Items = make([]ListItem, len(pageIDs))
 	rows, err := tx.QueryContext(ctx, `SELECT w.id, w.code, w.title, w.circle, w.work_type, w.sale_date, w.size_bytes,
-		w.link_count, w.link_bytes, w.downloaded_link_count, w.is_deleted, w.updated_at FROM works w
+		w.link_count, w.link_bytes, w.par2_link_count, w.downloaded_link_count, w.is_deleted, w.updated_at FROM works w
 		WHERE w.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
 	if err != nil {
 		return out, fmt.Errorf("works: list: %w", err)
@@ -254,7 +257,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 		var title, circle, wtype, sale sql.NullString
 		var size sql.NullInt64
 		if err := rows.Scan(&id, &it.Code, &title, &circle, &wtype, &sale, &size,
-			&it.LinkCount, &it.LinkBytes, &it.DownloadedLinkCount, &it.Deleted, &it.UpdatedAt); err != nil {
+			&it.LinkCount, &it.LinkBytes, &it.Par2LinkCount, &it.DownloadedLinkCount, &it.Deleted, &it.UpdatedAt); err != nil {
 			rows.Close()
 			return out, fmt.Errorf("works: list: %w", err)
 		}
@@ -379,12 +382,15 @@ type Size struct {
 
 // Link is an active download link.
 type Link struct {
-	ID           int64   `json:"id"`
-	Group        string  `json:"group"`
-	Order        int     `json:"order"`
-	FileName     string  `json:"fileName"`
-	SizeBytes    int64   `json:"sizeBytes"`
-	URL          string  `json:"url"`
+	ID        int64  `json:"id"`
+	Group     string `json:"group"`
+	Order     int    `json:"order"`
+	FileName  string `json:"fileName"`
+	SizeBytes int64  `json:"sizeBytes"`
+	URL       string `json:"url"`
+	// Par2 is true for a .par2 file, which a request leaves out unless it
+	// names the link.
+	Par2         bool    `json:"par2"`
 	DownloadedAt *string `json:"downloadedAt"`
 	// ActiveDownload is the queued or running item fetching the link. Its
 	// DoneBytes is 0 here; the handler fills in a running item's progress.
@@ -415,6 +421,7 @@ type Detail struct {
 	SizeBytes           *int64   `json:"sizeBytes"`
 	LinkCount           int64    `json:"linkCount"`
 	LinkBytes           int64    `json:"linkBytes"`
+	Par2LinkCount       int64    `json:"par2LinkCount"`
 	DownloadedLinkCount int64    `json:"downloadedLinkCount"`
 	Deleted             bool     `json:"deleted"`
 	DeletedAt           *string  `json:"deletedAt"`
@@ -437,7 +444,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 
 	const cols = `SELECT id, code, title, circle, voice_actors_raw, tags_raw, work_type, sale_date, note,
 		archive_size_raw, archive_size_bytes, mp3_size_raw, mp3_size_bytes, size_bytes,
-		link_count, link_bytes, downloaded_link_count, is_deleted, deleted_at, first_import_id, last_import_id,
+		link_count, link_bytes, par2_link_count, downloaded_link_count, is_deleted, deleted_at, first_import_id, last_import_id,
 		changed_revision, created_at, updated_at FROM works `
 	var d Detail
 	var id int64
@@ -445,7 +452,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		var title, circle, vaRaw, tags, wtype, sale, note, aRaw, mRaw, deletedAt sql.NullString
 		var aBytes, mBytes, size sql.NullInt64
 		err := row.Scan(&id, &d.Code, &title, &circle, &vaRaw, &tags, &wtype, &sale, &note,
-			&aRaw, &aBytes, &mRaw, &mBytes, &size, &d.LinkCount, &d.LinkBytes, &d.DownloadedLinkCount, &d.Deleted, &deletedAt,
+			&aRaw, &aBytes, &mRaw, &mBytes, &size, &d.LinkCount, &d.LinkBytes, &d.Par2LinkCount, &d.DownloadedLinkCount, &d.Deleted, &deletedAt,
 			&d.FirstImportID, &d.LastImportID, &d.ChangedRevision, &d.CreatedAt, &d.UpdatedAt)
 		if err != nil {
 			return err
@@ -488,7 +495,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 
 	d.Links = []Link{}
 	rows, err = tx.QueryContext(ctx, `SELECT l.id, l.link_group, l.link_order, l.file_name, l.size_bytes, l.url,
-		l.downloaded_at, i.download_id, i.id, i.status
+		l.is_par2, l.downloaded_at, i.download_id, i.id, i.status
 		FROM download_links l
 		LEFT JOIN download_items i ON i.id = (SELECT a.id FROM download_items a
 			WHERE a.link_id = l.id AND a.status IN ('queued', 'running') ORDER BY a.id DESC LIMIT 1)
@@ -502,7 +509,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		var downloadedAt, itemStatus sql.NullString
 		var downloadID, itemID sql.NullInt64
 		if err := rows.Scan(&l.ID, &l.Group, &l.Order, &l.FileName, &l.SizeBytes, &l.URL,
-			&downloadedAt, &downloadID, &itemID, &itemStatus); err != nil {
+			&l.Par2, &downloadedAt, &downloadID, &itemID, &itemStatus); err != nil {
 			return Detail{}, fmt.Errorf("works: get links: %w", err)
 		}
 		l.DownloadedAt = store.StringPtr(downloadedAt)

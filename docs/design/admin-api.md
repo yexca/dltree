@@ -70,7 +70,7 @@ last seen extends it, and the response sends the cookie again with the new
 ```json
 {
   "works": { "active": 12345, "removed": 12 },
-  "links": { "active": 34567, "activeBytes": 98765432109876, "downloaded": 1234 },
+  "links": { "active": 34567, "activeBytes": 98765432109876, "par2": 210, "downloaded": 1234 },
   "index": { "revision": 42, "entryCount": 12345, "updatedAt": "2026-01-01T00:00:00Z" },
   "lastImport": null,
   "workIndex": { "tokenRequired": true, "tokenCount": 1, "envToken": false },
@@ -80,7 +80,8 @@ last seen extends it, and the response sends the cookie again with the new
 
 `lastImport` is the newest [ImportSummary](#importsummary) of any status
 (a running one included), or `null`. `links` counts active links of active
-works; `downloaded` those with `downloadedAt` set. `downloads` counts items,
+works; `par2` those that are `.par2` files; `downloaded` the others with
+`downloadedAt` set. `downloads` counts items,
 as in [QueueStatus](#queuestatus). `workIndex.tokenRequired` is true when a token exists or `envToken` is
 true.
 
@@ -95,7 +96,7 @@ true.
 | `type` | Exact `work_type`. | none |
 | `circle` | Exact `circle`. | none |
 | `voiceActor` | Exact voice actor name (through `work_voice_actors`). | none |
-| `download` | `none` (has links, none downloaded), `partial` (some), `complete` (has links, all downloaded), `active` (has a `queued` or `running` download) | none |
+| `download` | `none` (has links, none downloaded), `partial` (some), `complete` (has links, all downloaded), `active` (has a `queued` or `running` download). The first three count only links that are not `.par2` files. | none |
 | `sort` | `code`, `title`, `circle`, `saleDate`, `size`, `updated` | `code` |
 | `order` | `asc`, `desc` | `asc` (`desc` for `updated`) |
 | `page`, `pageSize` | see conventions | |
@@ -119,6 +120,7 @@ values, and out-of-range `page`/`pageSize`, are `400 invalid_request`.
       "sizeBytes": 123456789,
       "linkCount": 2,
       "linkBytes": 130000000,
+      "par2LinkCount": 0,
       "downloadedLinkCount": 1,
       "downloadActive": false,
       "deleted": false,
@@ -131,7 +133,11 @@ values, and out-of-range `page`/`pageSize`, are `400 invalid_request`.
 }
 ```
 
-`downloadActive` is true while the work has a `queued` or `running` download.
+`linkCount` and `linkBytes` cover every active link; `par2LinkCount` counts
+those that are `.par2` files, and `downloadedLinkCount` the others that are
+downloaded, so a work's download state is `downloadedLinkCount` out of
+`linkCount - par2LinkCount`. `downloadActive` is true while the work has a
+`queued` or `running` download.
 
 ### `GET /api/works/types`
 
@@ -159,6 +165,7 @@ otherwise `404 not_found`.
   "sizeBytes": 123522252,
   "linkCount": 2,
   "linkBytes": 130000000,
+  "par2LinkCount": 0,
   "downloadedLinkCount": 1,
   "deleted": false,
   "deletedAt": null,
@@ -175,6 +182,7 @@ otherwise `404 not_found`.
       "fileName": "RJ01000001.zip",
       "sizeBytes": 120000000,
       "url": "https://mega.example/file/abc",
+      "par2": false,
       "downloadedAt": "2026-01-02T00:00:00Z",
       "activeDownload": null
     }
@@ -182,7 +190,9 @@ otherwise `404 not_found`.
 }
 ```
 
-`links` are the active links in `group`, `order` order. `activeDownload` is
+The counts are as in the list. `links` are the active links in `group`,
+`order` order. `par2` is true for a `.par2` file, which a download request
+leaves out unless it names the link. `activeDownload` is
 `{ "downloadId": 7, "itemId": 21, "status": "running", "doneBytes": 50000000 }`
 while a `queued` or `running` item fetches the link, else `null`.
 
@@ -422,8 +432,8 @@ Paged DownloadSummary items.
 
 1 to 500 works, each code once (matched as in `GET /api/works/{code}`;
 removed works are allowed). `linkIds` `null` takes every active link not yet
-downloaded; a list (not empty) takes exactly those, which must be active links
-of that work. `202`:
+downloaded that is not a `.par2` file; a list (not empty) takes exactly those,
+`.par2` files included, which must be active links of that work. `202`:
 
 ```json
 {
@@ -433,7 +443,8 @@ of that work. `202`:
 ```
 
 Downloads are created in request order. `reason` is `already_downloaded`,
-`already_queued`, or `no_links`. Errors: `400 invalid_request` (bad body, an
+`already_queued`, or `no_links` (see [Requesting](downloads.md#requesting)).
+Errors: `400 invalid_request` (bad body, an
 unknown code, which the message names, a code twice, a link that is not an
 active link of its work; nothing is queued), `409 import_running`,
 `503 downloads_unavailable`, `507 insufficient_storage` (the message gives the

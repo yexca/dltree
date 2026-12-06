@@ -573,15 +573,16 @@ func (q *Queue) finish(ri *runningItem, out outcome) error {
 }
 
 // markDownloaded sets downloaded_at on every link row of the work with url
-// (active or not) and recounts the work's downloaded links. Neither touches
-// updated_at or changed_revision.
+// (active or not) and recounts the work's downloaded links that are not .par2
+// files. Neither touches updated_at or changed_revision.
 func markDownloaded(ctx context.Context, tx *sql.Tx, workID int64, url, now string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE download_links SET downloaded_at = ? WHERE work_id = ? AND url = ?`,
 		now, workID, url); err != nil {
 		return fmt.Errorf("downloads: mark links: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE works SET downloaded_link_count = (SELECT COUNT(*) FROM download_links
-		WHERE work_id = ? AND is_deleted = 0 AND downloaded_at IS NOT NULL) WHERE id = ?`, workID, workID); err != nil {
+		WHERE work_id = ? AND is_deleted = 0 AND NOT is_par2 AND downloaded_at IS NOT NULL) WHERE id = ?`,
+		workID, workID); err != nil {
 		return fmt.Errorf("downloads: count downloaded links: %w", err)
 	}
 	return nil

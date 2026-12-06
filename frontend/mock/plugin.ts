@@ -137,6 +137,7 @@ function listItem(state: MockState, work: MockWork): WorkListItem {
     sizeBytes: work.sizeBytes,
     linkCount: work.linkCount,
     linkBytes: work.linkBytes,
+    par2LinkCount: work.par2LinkCount,
     downloadedLinkCount: downloadedLinkCount(work),
     downloadActive: workDownloadActive(state.queue, work.code),
     deleted: work.deleted,
@@ -156,10 +157,11 @@ const downloadFilters = ["none", "partial", "complete", "active"];
 
 function downloadState(state: MockState, work: MockWork) {
   const done = downloadedLinkCount(work);
+  const files = work.links.filter((link) => !link.par2).length;
   return {
-    none: work.links.length > 0 && done === 0,
-    partial: done > 0 && done < work.links.length,
-    complete: work.links.length > 0 && done === work.links.length,
+    none: files > 0 && done === 0,
+    partial: done > 0 && done < files,
+    complete: files > 0 && done === files,
     active: workDownloadActive(state.queue, work.code),
   };
 }
@@ -294,6 +296,7 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
       links: {
         active: active.reduce((sum, work) => sum + work.links.length, 0),
         activeBytes: active.reduce((sum, work) => sum + work.linkBytes, 0),
+        par2: active.reduce((sum, work) => sum + work.par2LinkCount, 0),
         downloaded: active.reduce((sum, work) => sum + downloadedLinkCount(work), 0),
       },
       index: { revision: state.revision, entryCount: active.length, updatedAt: state.revisionAt },

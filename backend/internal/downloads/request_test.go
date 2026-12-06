@@ -78,6 +78,38 @@ func TestCreateSelectionAndSkips(t *testing.T) {
 	}
 }
 
+func TestCreateLeavesOutPar2(t *testing.T) {
+	h := newHarness(t)
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.part1.rar", 100),
+		link(1, "a.vol00+01.PAR2", 10), link(2, "a.par2.zip", 20), link(3, "a.vol01+02.par2", 10)}})
+	h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{link(0, "b.par2", 10)}})
+
+	// The default selection leaves out .par2 files, in any case; a work with
+	// nothing else has no links to take.
+	res := h.create(downloads.WorkRequest{Code: "RJ01000001"}, downloads.WorkRequest{Code: "RJ01000002"})
+	if len(res.Downloads) != 1 || !reflect.DeepEqual(res.Skipped, []downloads.Skipped{{Code: "RJ01000002", Reason: downloads.SkipNoLinks}}) {
+		t.Fatalf("result = %+v", res)
+	}
+	d := h.get(res.Downloads[0].ID)
+	if len(d.Items) != 2 || d.Items[0].FileName != "a.part1.rar" || d.Items[1].FileName != "a.par2.zip" || d.TotalBytes != 120 {
+		t.Fatalf("items = %+v", d.Items)
+	}
+
+	// With the other files downloaded, the work counts as downloaded.
+	h.exec(`UPDATE download_items SET status = 'completed'`)
+	h.exec(`UPDATE download_links SET downloaded_at = '2026-01-01T00:00:00Z' WHERE file_name IN ('a.part1.rar', 'a.par2.zip')`)
+	res = h.create(downloads.WorkRequest{Code: "RJ01000001"})
+	if len(res.Downloads) != 0 || !reflect.DeepEqual(res.Skipped, []downloads.Skipped{{Code: "RJ01000001", Reason: downloads.SkipAlreadyDownloaded}}) {
+		t.Fatalf("downloaded = %+v", res)
+	}
+
+	// Naming a .par2 file takes it.
+	res = h.create(downloads.WorkRequest{Code: "RJ01000002", LinkIDs: []int64{h.linkID("RJ01000002", "b.par2")}})
+	if len(res.Downloads) != 1 || res.Downloads[0].Counts.Total != 1 {
+		t.Fatalf("chosen = %+v", res)
+	}
+}
+
 func TestCreateRefusesAtomically(t *testing.T) {
 	h := newHarness(t)
 	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.zip", 100)}})

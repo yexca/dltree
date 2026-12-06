@@ -95,8 +95,8 @@ to `/sign-in` and back to the page afterwards.
   link to `/mega`. Loads `GET /api/mega/status` on its own, so a slow MEGAcmd
   never holds the page.
 - Downloads card: the queue state (Running, Paused with its reason, Idle),
-  the running and queued item counts, downloaded files out of all files, and
-  a link to `/downloads`.
+  the running and queued item counts, downloaded files out of all files that
+  are not `.par2` files, and a link to `/downloads`.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
   a copy button, and access state: Open, or "Token required (n tokens)", linking
   to Settings.
@@ -111,15 +111,19 @@ to `/sign-in` and back to the page afterwards.
   toolbar.
 - Table: a checkbox, Code (mono), Title with a second muted line
   "circle · voice actors", Type, Sale date, Size, Files, Updated. Files shows
-  `downloaded / total` with a check icon when complete and a spinner while
-  `downloadActive`. Removed works are muted with a Removed badge. Long text
+  `downloaded / total`, counting files that are not `.par2` files
+  (`downloadedLinkCount` out of `linkCount - par2LinkCount`), with a check
+  icon when complete and a spinner while `downloadActive`. Removed works are
+  muted with a Removed badge. Long text
   truncates with a title tooltip. Header cells sort.
 - Selection: the checkbox column and a header checkbox for the page. The
   selection is a set of codes kept in memory across pages and filters (not in
   the URL), at most 500. While it is not empty, a bar above the table shows
   "n selected", Clear, and a primary Download that opens a confirm dialog:
-  works, files, and size still to download (from the selected rows'
-  `linkCount`, `downloadedLinkCount`, and sizes), the free space and pending
+  works, files, and size still to download (from the selected rows' counts
+  and `linkBytes`; `.par2` files are left out, as the request leaves them
+  out, and the size of a work that has some downloaded files or `.par2` files
+  is its share by file count, marked as an estimate), the free space and pending
   bytes from QueueStatus, and Download. The result toasts the queued count
   and lists skipped works with their reason; queued works leave the selection.
   A `507` or `503` shows its message in the dialog.
@@ -135,11 +139,15 @@ to `/sign-in` and back to the page afterwards.
   type and Removed; a definition list (circle and each voice actor are buttons
   that set the list filter; sale date; tags; note; archive size; MP3 size;
   first and last import as links; changed revision); and Files.
-- Files: per file a checkbox, the file name (mono), size, its state (a
-  Downloaded badge with the date in a tooltip, Queued, a percent while
-  running), and a copy-link icon button; then the total, "Copy all links",
-  and a primary "Download (size)" for the checked files. Files not yet
-  downloaded and not in the queue start checked. Download sends
+- Files: the heading shows the file count, or `downloaded / total` as in the
+  table once any file is downloaded. Per file a checkbox, the file name
+  (mono), size, its state (a Downloaded badge with the date in a tooltip,
+  Queued, a percent while running, or else a `par2` outline badge for a
+  `.par2` file, with a tooltip that it is a recovery file), and a copy-link
+  icon button; then the total, "Copy all links", and a primary
+  "Download (size)" for the checked files. Files not yet downloaded, not in
+  the queue, and not `.par2` files start checked; a `.par2` file can still be
+  checked by hand. Download sends
   `linkIds` for the checked files without a dialog, shows the toast, and
   refreshes the drawer, which then polls the work every 2 seconds while any of
   its files is queued or running. Below, the work's downloads

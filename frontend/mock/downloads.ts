@@ -431,8 +431,9 @@ export function requestDownloads(state: MockState, body: Record<string, unknown>
     if (seen.has(work.code)) throw new MockHttpError(400, "invalid_request", `${work.code} is listed twice.`);
     seen.add(work.code);
     let links: MockLink[];
-    if (entry.linkIds === null || entry.linkIds === undefined) {
-      links = work.links.filter((link) => !link.downloadedAt);
+    const byDefault = entry.linkIds === null || entry.linkIds === undefined;
+    if (byDefault) {
+      links = work.links.filter((link) => !link.downloadedAt && !link.par2);
     } else if (Array.isArray(entry.linkIds) && entry.linkIds.length > 0) {
       links = entry.linkIds.map((id) => {
         const link = work.links.find((candidate) => candidate.id === id);
@@ -447,7 +448,7 @@ export function requestDownloads(state: MockState, body: Record<string, unknown>
     const skip =
       notActive.length > 0
         ? null
-        : work.links.length === 0
+        : (byDefault ? work.links.filter((link) => !link.par2) : work.links).length === 0
           ? "no_links"
           : links.length > notActive.length
             ? "already_queued"

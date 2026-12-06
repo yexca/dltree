@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -95,6 +96,40 @@ func TestDownloadedMarksCarryOver(t *testing.T) {
 	}
 	if n := downloadedCount(t, db, "RJ01000001"); n != 1 {
 		t.Fatalf("after bringing a back: downloaded_link_count = %d", n)
+	}
+}
+
+// The sync engine counts a work's .par2 links, and a downloaded .par2 link is
+// not a downloaded link.
+func TestPar2LinkCounts(t *testing.T) {
+	db := openTestDB(t)
+	files := func(names ...string) string {
+		s := `{"Document":[`
+		for i, n := range names {
+			if i > 0 {
+				s += ","
+			}
+			s += fmt.Sprintf(`{"FileNames":%q,"MEGALinks":"https://mega.example/file/%d","Size":100}`, n, i)
+		}
+		return s + "]}"
+	}
+	counts := func() [2]int {
+		t.Helper()
+		return [2]int{countRows(t, db, `SELECT par2_link_count FROM works WHERE code = 'RJ01000001'`),
+			downloadedCount(t, db, "RJ01000001")}
+	}
+	row := work("RJ01000001")
+	row.Links = files("Example.part1.rar", "Example.vol00+01.PAR2")
+	mustImport(t, db, writeWorkbook(t, []testRow{row}), fullSync())
+	if c := counts(); c != [2]int{1, 0} {
+		t.Fatalf("after insert: par2, downloaded = %v", c)
+	}
+
+	db.Write.Exec(`UPDATE download_links SET downloaded_at = '2026-02-01T00:00:00Z'`)
+	row.Links = files("Example.part1.rar", "Example.vol00+01.PAR2", "Example.par2.zip", "Example.vol01+02.par2")
+	mustImport(t, db, writeWorkbook(t, []testRow{row}), fullSync())
+	if c := counts(); c != [2]int{2, 1} {
+		t.Fatalf("after a link set change: par2, downloaded = %v", c)
 	}
 }
 
