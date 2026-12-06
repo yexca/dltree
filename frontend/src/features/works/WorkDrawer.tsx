@@ -15,6 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { byteFraction, DownloadStatusBadge, useSkipReasonText } from "@/features/downloads/labels";
 import {
+  countedFiles,
   defaultFileSelection,
   fileSelectable,
   keepSelectableFiles,
@@ -219,6 +220,12 @@ function FileState({ link }: { link: WorkLink }) {
         {t("works.drawer.downloaded")}
       </Badge>
     );
+  if (link.par2)
+    return (
+      <Badge variant="outline" title={t("works.drawer.par2Hint")}>
+        {t("works.drawer.par2")}
+      </Badge>
+    );
   return null;
 }
 
@@ -276,7 +283,7 @@ function FilesSection({ work, onRequested }: { work: WorkDetail; onRequested: ()
           {work.downloadedLinkCount > 0
             ? t("works.filesOf", {
                 done: formatNumber(work.downloadedLinkCount, lng),
-                total: formatNumber(links.length, lng),
+                total: formatNumber(countedFiles(work), lng),
               })
             : formatNumber(links.length, lng)}
         </span>

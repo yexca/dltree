@@ -15,7 +15,8 @@ import (
 const MaxRequestWorks = 500
 
 // WorkRequest names one work of a request. LinkIDs nil takes every active
-// link not yet downloaded; a non-empty list takes exactly those.
+// link that is not yet downloaded and not a .par2 file; a non-empty list
+// takes exactly those.
 type WorkRequest struct {
 	Code    string  `json:"code"`
 	LinkIDs []int64 `json:"linkIds"`
@@ -110,9 +111,9 @@ func plan(ctx context.Context, tx queryer, reqs []WorkRequest) ([]plannedWork, e
 
 		type activeLink struct {
 			plannedLink
-			downloaded, queued bool
+			par2, downloaded, queued bool
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT l.id, l.file_name, l.size_bytes, l.downloaded_at IS NOT NULL,
+		rows, err := tx.QueryContext(ctx, `SELECT l.id, l.file_name, l.size_bytes, l.is_par2, l.downloaded_at IS NOT NULL,
 			EXISTS (SELECT 1 FROM download_items i WHERE i.link_id = l.id AND i.status IN ('queued', 'running'))
 			FROM download_links l WHERE l.work_id = ? AND l.is_deleted = 0
 			ORDER BY l.link_group, l.link_order, l.id`, id)
@@ -122,7 +123,7 @@ func plan(ctx context.Context, tx queryer, reqs []WorkRequest) ([]plannedWork, e
 		var links []activeLink
 		for rows.Next() {
 			var l activeLink
-			if err := rows.Scan(&l.id, &l.fileName, &l.size, &l.downloaded, &l.queued); err != nil {
+			if err := rows.Scan(&l.id, &l.fileName, &l.size, &l.par2, &l.downloaded, &l.queued); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("downloads: read links: %w", err)
 			}
@@ -146,11 +147,15 @@ func plan(ctx context.Context, tx queryer, reqs []WorkRequest) ([]plannedWork, e
 				chosen[lid] = true
 			}
 		}
-		leftQueued := false
+		leftQueued, wanted := false, 0
 		for _, l := range links {
 			if chosen != nil && !chosen[l.id] {
 				continue
 			}
+			if chosen == nil && l.par2 {
+				continue
+			}
+			wanted++
 			if chosen == nil && l.downloaded {
 				continue
 			}
@@ -162,7 +167,7 @@ func plan(ctx context.Context, tx queryer, reqs []WorkRequest) ([]plannedWork, e
 		}
 		if len(p.links) == 0 {
 			switch {
-			case len(links) == 0:
+			case wanted == 0:
 				p.skip = SkipNoLinks
 			case leftQueued:
 				p.skip = SkipAlreadyQueued

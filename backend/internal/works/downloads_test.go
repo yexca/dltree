@@ -128,7 +128,47 @@ func TestDetailDownloadFields(t *testing.T) {
 	}
 
 	o, err := works.GetOverview(ctx, db)
-	if err != nil || o.Links.Downloaded != 3 || o.Links.Active != 10 {
+	if err != nil || o.Links.Downloaded != 3 || o.Links.Active != 10 || o.Links.Par2 != 0 {
+		t.Fatalf("overview links = %+v, %v", o.Links, err)
+	}
+}
+
+// .par2 files do not count toward a work's download state.
+func TestPar2Links(t *testing.T) {
+	db := workstest.OpenDB(t)
+	ctx := context.Background()
+	imp := workstest.AddImport(t, db, workstest.Import{})
+	workstest.AddWork(t, db, workstest.Work{Code: "RJ01000001", ImportID: imp, Links: []workstest.Link{
+		{Order: 0, FileName: "a.zip", URL: "https://mega.example/file/1-a", Size: 10},
+		{Order: 1, FileName: "a.vol00+01.PAR2", URL: "https://mega.example/file/1-p", Size: 1},
+	}}) // complete
+	workstest.AddWork(t, db, workstest.Work{Code: "RJ01000002", ImportID: imp, Links: []workstest.Link{
+		{Order: 0, FileName: "b.par2", URL: "https://mega.example/file/2-p", Size: 1},
+	}}) // only a .par2 file: no download state
+	mustExec(t, db, `UPDATE download_links SET downloaded_at = '2026-01-02T00:00:00Z' WHERE url = 'https://mega.example/file/1-a'`)
+	mustExec(t, db, `UPDATE works SET downloaded_link_count = 1 WHERE code = 'RJ01000001'`)
+
+	for filter, want := range map[string][]string{
+		works.DownloadNone: {}, works.DownloadPartial: {}, works.DownloadComplete: {"RJ01000001"},
+	} {
+		res, err := works.List(ctx, db, works.ListParams{Download: filter, Page: 1, PageSize: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := codes(res); !reflect.DeepEqual(got, want) {
+			t.Errorf("download=%q: %v, want %v", filter, got, want)
+		}
+	}
+	res, _ := works.List(ctx, db, works.ListParams{Page: 1, PageSize: 50})
+	if it := res.Items[0]; it.LinkCount != 2 || it.Par2LinkCount != 1 || it.DownloadedLinkCount != 1 {
+		t.Fatalf("list item = %+v", it)
+	}
+	d, err := works.Get(ctx, db, "RJ01000001")
+	if err != nil || d.Par2LinkCount != 1 || d.Links[0].Par2 || !d.Links[1].Par2 {
+		t.Fatalf("detail = %+v, %v", d, err)
+	}
+	o, err := works.GetOverview(ctx, db)
+	if err != nil || o.Links.Active != 3 || o.Links.Par2 != 2 || o.Links.Downloaded != 1 {
 		t.Fatalf("overview links = %+v, %v", o.Links, err)
 	}
 }

@@ -102,7 +102,7 @@ func TestWorksRoutes(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 	first := page.Items[0]
-	wantKeys := []string{"circle", "code", "deleted", "downloadActive", "downloadedLinkCount", "linkBytes", "linkCount", "saleDate", "sizeBytes", "title", "updatedAt", "voiceActors", "workType"}
+	wantKeys := []string{"circle", "code", "deleted", "downloadActive", "downloadedLinkCount", "linkBytes", "linkCount", "par2LinkCount", "saleDate", "sizeBytes", "title", "updatedAt", "voiceActors", "workType"}
 	if keys := sortedKeys(first); !reflect.DeepEqual(keys, wantKeys) {
 		t.Fatalf("item keys = %v", keys)
 	}

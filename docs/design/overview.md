@@ -32,7 +32,8 @@ once, through the legacy import (see [Data Model](data-model.md#legacy-import)).
 
 - [Downloads](downloads.md): fetch a work's MEGA links with `mega-get` into
   `DLTREE_DOWNLOADS_DIR`, under a folder template, choosing files in the work
-  drawer or many works at once from the Works list.
+  drawer or many works at once from the Works list. `.par2` recovery files
+  are left out unless chosen, and do not count toward a work's download state.
 - A download queue kept in SQLite: concurrency setting, pause and resume,
   cancel and retry, automatic pause on low disk space or MEGA transfer quota,
   and resumption after a restart.
@@ -83,7 +84,7 @@ browser (React SPA)        Kikoto (dltree source)
 ```text
 backend/
   cmd/dltree/            main.go (dispatch), serve.go, import.go
-  migrations/            0001_init.sql, 0002_downloads.sql, embedded by migrations.go
+  migrations/            0001_init.sql, 0002_downloads.sql, 0003_par2.sql, embedded by migrations.go
   internal/
     buildinfo/           version string set by -ldflags
     config/              environment configuration

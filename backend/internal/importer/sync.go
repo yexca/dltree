@@ -34,7 +34,7 @@ type syncer struct {
 	insertWork, updateWork, touchWork   *sql.Stmt
 	insertError                         *sql.Stmt
 	deleteLinks, insertLink             *sql.Stmt
-	insertLinkCarry, countDownloaded    *sql.Stmt
+	insertLinkCarry, countLinks         *sql.Stmt
 	markLegacyDownloads                 *sql.Stmt
 	clearActors, insertActor, linkActor *sql.Stmt
 	stmts                               []*sql.Stmt
@@ -159,8 +159,14 @@ func (s *syncer) prepare() error {
 		{&s.insertLinkCarry, `INSERT INTO download_links(work_id, link_group, link_order, file_name, url,
 			size_bytes, set_hash, first_import_id, created_at, downloaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
 			(SELECT p.downloaded_at FROM download_links p WHERE p.work_id = ?1 AND p.url = ?5 ORDER BY p.id DESC LIMIT 1))`},
-		{&s.countDownloaded, `UPDATE works SET downloaded_link_count = (SELECT COUNT(*) FROM download_links
-			WHERE work_id = ?1 AND is_deleted = 0 AND downloaded_at IS NOT NULL) WHERE id = ?1`},
+		// The work's active .par2 links, and its other active links that
+		// are downloaded.
+		{&s.countLinks, `UPDATE works SET
+			par2_link_count = (SELECT COUNT(*) FROM download_links
+				WHERE work_id = ?1 AND is_deleted = 0 AND is_par2),
+			downloaded_link_count = (SELECT COUNT(*) FROM download_links
+				WHERE work_id = ?1 AND is_deleted = 0 AND NOT is_par2 AND downloaded_at IS NOT NULL)
+			WHERE id = ?1`},
 		{&s.markLegacyDownloads, `UPDATE download_links SET downloaded_at = ?
 			WHERE work_id = ? AND is_deleted = 0 AND downloaded_at IS NULL`},
 		{&s.clearActors, `DELETE FROM work_voice_actors WHERE work_id = ?`},
@@ -317,6 +323,9 @@ func (s *syncer) insertRow(code string, row sourceRow) error {
 		if err := s.writeLinks(id, links, linkSetHash(links), false); err != nil {
 			return err
 		}
+		if _, err := s.countLinks.ExecContext(s.ctx, id); err != nil {
+			return fmt.Errorf("count links: %w", err)
+		}
 		s.stats.LinkSetsChanged++
 	}
 	if err := s.markLegacy(id, row.DownloadedAt); err != nil {
@@ -339,8 +348,8 @@ func (s *syncer) updateRow(w *storedWork, row sourceRow) error {
 			if err := s.writeLinks(w.id, row.Links.Links, hash, true); err != nil {
 				return err
 			}
-			if _, err := s.countDownloaded.ExecContext(s.ctx, w.id); err != nil {
-				return fmt.Errorf("count downloaded links: %w", err)
+			if _, err := s.countLinks.ExecContext(s.ctx, w.id); err != nil {
+				return fmt.Errorf("count links: %w", err)
 			}
 			count, sum = linkTotals(row.Links.Links)
 			s.stats.LinkSetsChanged++
@@ -486,8 +495,8 @@ func (s *syncer) markLegacy(workID int64, at sql.NullString) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
 	}
-	if _, err := s.countDownloaded.ExecContext(s.ctx, workID); err != nil {
-		return fmt.Errorf("count downloaded links: %w", err)
+	if _, err := s.countLinks.ExecContext(s.ctx, workID); err != nil {
+		return fmt.Errorf("count links: %w", err)
 	}
 	return nil
 }

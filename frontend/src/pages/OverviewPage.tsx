@@ -182,7 +182,7 @@ function DownloadsCard({ data }: { data: Overview | undefined }) {
             <div className="text-sm tabular">
               {t("overview.downloadedFiles", {
                 done: formatNumber(data.links.downloaded, lng),
-                total: formatNumber(data.links.active, lng),
+                total: formatNumber(data.links.active - data.links.par2, lng),
               })}
             </div>
           </>

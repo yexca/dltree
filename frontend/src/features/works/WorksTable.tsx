@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { pageSelection, type Selection } from "@/features/works/selection";
+import { countedFiles, pageSelection, type Selection } from "@/features/works/selection";
 import type { SortOrder, WorkListItem, WorkSort } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatBytes, formatNumber, formatRelative, formatSaleDate } from "@/lib/format";
@@ -182,7 +182,8 @@ export function WorksTable({
                 const byline = [work.circle, work.voiceActors.join(", ")].filter(Boolean).join(" · ");
                 const isSelected = work.code === selected;
                 const checked = selection.has(work.code);
-                const complete = work.linkCount > 0 && work.downloadedLinkCount >= work.linkCount;
+                const files = countedFiles(work);
+                const complete = files > 0 && work.downloadedLinkCount >= files;
                 return (
                   <tr
                     key={work.code}
@@ -258,7 +259,7 @@ export function WorksTable({
                         ) : null}
                         {t("works.filesOf", {
                           done: formatNumber(work.downloadedLinkCount, lng),
-                          total: formatNumber(work.linkCount, lng),
+                          total: formatNumber(files, lng),
                         })}
                       </span>
                     </td>

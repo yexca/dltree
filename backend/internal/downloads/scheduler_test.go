@@ -482,10 +482,12 @@ func TestCompletionMarksLinks(t *testing.T) {
 	wid := h.addWork(workstest.Work{Code: "RJ01000001", ChangedRevision: h.imp, UpdatedAt: "2026-01-01T00:00:00Z", Links: []workstest.Link{
 		{Order: 0, FileName: "a.zip", URL: shared, Size: 10},
 		{Order: 1, FileName: "b.zip", URL: url("b.zip"), Size: 10},
+		{Order: 2, FileName: "a.par2", URL: url("a.par2"), Size: 10},
 		{Order: 0, FileName: "old a.zip", URL: shared, Size: 10, Deleted: true},
 	}})
 	other := h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{{Order: 0, FileName: "x.zip", URL: shared, Size: 10}}})
-	id := h.create(downloads.WorkRequest{Code: "RJ01000001", LinkIDs: []int64{h.linkID("RJ01000001", "a.zip")}}).Downloads[0].ID
+	id := h.create(downloads.WorkRequest{Code: "RJ01000001",
+		LinkIDs: []int64{h.linkID("RJ01000001", "a.zip"), h.linkID("RJ01000001", "a.par2")}}).Downloads[0].ID
 	h.start()
 	h.waitStatus(id, downloads.StatusCompleted)
 
@@ -502,9 +504,10 @@ func TestCompletionMarksLinks(t *testing.T) {
 			t.Fatalf("another work's link %s was marked", name)
 		}
 	}
-	if !marked["a.zip"] || !marked["old a.zip"] || marked["b.zip"] || marked["x.zip"] {
+	if !marked["a.zip"] || !marked["old a.zip"] || !marked["a.par2"] || marked["b.zip"] || marked["x.zip"] {
 		t.Fatalf("marked = %v", marked)
 	}
+	// The downloaded .par2 file is marked but not counted.
 	var count, rev int64
 	var updated string
 	h.db.Read.QueryRow(`SELECT downloaded_link_count, changed_revision, updated_at FROM works WHERE id = ?`, wid).Scan(&count, &rev, &updated)

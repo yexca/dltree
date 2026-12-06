@@ -18,16 +18,19 @@ routes in [Admin API](admin-api.md#downloads), the pages in
 ## Requesting
 
 `POST /api/downloads` names works and, per work, either chosen links or
-none (meaning "every active link not yet downloaded"). In one write
-transaction, for each work:
+none (meaning "every active link not yet downloaded that is not a `.par2`
+file"). In one write transaction, for each work:
 
 1. Resolve the links. Chosen links must be active links of that work, or the
    whole request is `400` and nothing is queued. Chosen links may include
-   downloaded ones (a re-download); the default selection leaves them out.
+   downloaded ones (a re-download) and `.par2` files; the default selection
+   leaves both out (`.par2` files are the links with
+   [`is_par2`](data-model.md#download_links) set).
 2. Leave out links that are already in a `queued` or `running` item.
 3. With nothing left, report the work in `skipped` and queue nothing for it:
-   `no_links` when it has no active links, else `already_queued` when step 2
-   left any out, else `already_downloaded`.
+   `no_links` when it has no active links (for the default selection, none
+   that is not a `.par2` file), else `already_queued` when step 2 left any
+   out, else `already_downloaded`.
 4. Otherwise insert one `downloads` row with the rendered folder and one
    `download_items` row per link, in the work's link order, with the link's
    file name and size copied.

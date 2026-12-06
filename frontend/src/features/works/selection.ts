@@ -83,15 +83,23 @@ export type RequestSummary = {
 };
 
 /**
+ * The files that count toward a work's download state: its links that are
+ * not .par2 files. `downloadedLinkCount` counts the downloaded ones.
+ */
+export function countedFiles(work: Pick<WorkListItem, "linkCount" | "par2LinkCount">): number {
+  return work.linkCount - work.par2LinkCount;
+}
+
+/**
  * What a request for the selection still has to download, from the rows'
- * `linkCount`, `downloadedLinkCount`, and `linkBytes`. The list does not say
- * which files of a partly downloaded work remain, so their size is the work's
- * share by file count.
+ * counts and `linkBytes`. The list does not say which files of a partly
+ * downloaded work remain, nor the size of its .par2 files, so their size is
+ * the work's share by file count.
  */
 export function requestSummary(items: Iterable<WorkListItem>): RequestSummary {
   const summary: RequestSummary = { works: 0, files: 0, bytes: 0, estimated: false };
   for (const item of items) {
-    const remaining = Math.max(0, item.linkCount - item.downloadedLinkCount);
+    const remaining = Math.max(0, countedFiles(item) - item.downloadedLinkCount);
     if (remaining === 0) continue;
     summary.works += 1;
     summary.files += remaining;
@@ -112,9 +120,11 @@ export function fileSelectable(link: WorkLink): boolean {
   return link.activeDownload === null;
 }
 
-/** The drawer's first selection: files not yet downloaded and not in the queue. */
+/** The drawer's first selection: files not yet downloaded, not in the queue, and not .par2 files. */
 export function defaultFileSelection(links: readonly WorkLink[]): Set<number> {
-  return new Set(links.filter((link) => link.downloadedAt === null && fileSelectable(link)).map((link) => link.id));
+  return new Set(
+    links.filter((link) => link.downloadedAt === null && !link.par2 && fileSelectable(link)).map((link) => link.id),
+  );
 }
 
 /** Keeps the checked files that still exist and can still be checked after a refresh. */

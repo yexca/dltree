@@ -1,7 +1,8 @@
 # DLTree: Data Model and Import
 
 The schema is [`backend/migrations/0001_init.sql`](../../backend/migrations/0001_init.sql)
-plus `0002_downloads.sql` (the download columns and tables below).
+plus `0002_downloads.sql` (the download columns and tables below) and
+`0003_par2.sql` (`download_links.is_par2` and `works.par2_link_count`).
 This page gives the rules the columns follow. Times are RFC 3339 UTC text.
 Booleans are `0`/`1` integers.
 
@@ -36,7 +37,8 @@ Booleans are `0`/`1` integers.
 | `first_import_id`, `last_import_id` | First import that listed the work, and the last one. |
 | `changed_revision` | Id of the import that last changed an index-visible field (`code` on insert, `title`, `circle`, `size_bytes`) or flipped `is_deleted`. |
 | `created_at`, `updated_at` | Insert time, and the last time any stored field or the link set changed. |
-| `downloaded_link_count` | Active links with `downloaded_at` set. Kept in step by the sync engine and by completed downloads; never moves `updated_at` or `changed_revision`. |
+| `par2_link_count` | Active links that are `.par2` files (`download_links.is_par2`). Kept in step by the sync engine with the link set. |
+| `downloaded_link_count` | Active links that are not `.par2` files, with `downloaded_at` set. Kept in step by the sync engine and by completed downloads; never moves `updated_at` or `changed_revision`. |
 
 ### `download_links`
 
@@ -55,6 +57,14 @@ completed, or `NULL`. A completed item sets it on every row of the work with
 the item's URL. A changed link set copies it to each new row from the newest
 row of the same work with the same `url` (active or not), so a rewritten link
 set keeps what was already downloaded.
+
+`is_par2` is a generated column: 1 when `file_name` ends in `.par2`, in any
+case of its ASCII letters (`lower(substr(file_name, -5)) = '.par2'`), else 0.
+It is the only place that rule is written. A `.par2` file is a recovery file:
+a download request leaves it out unless it names the link (see
+[Requesting](downloads.md#requesting)), and it never counts toward a work's
+download state (`downloaded_link_count` and the Works `download` filter). It
+still counts toward `link_count` and `link_bytes`.
 
 ### `downloads` and `download_items`
 

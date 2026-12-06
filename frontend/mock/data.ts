@@ -57,7 +57,7 @@ let linkId = 1;
 function makeLinks(code: string, total: number): MockLink[] {
   const count = between(1, 4);
   const groups = ["C", "C", "S", "M"];
-  return Array.from({ length: count }, (_, index) => {
+  const links: MockLink[] = Array.from({ length: count }, (_, index) => {
     const size = Math.round((total / count) * (0.85 + rand() * 0.3));
     const suffix = count === 1 ? "" : `.part${index + 1}`;
     return {
@@ -67,9 +67,24 @@ function makeLinks(code: string, total: number): MockLink[] {
       fileName: rand() < 0.04 ? null : `${code}${suffix}.${index === 3 ? "mp3.zip" : "zip"}`,
       sizeBytes: rand() < 0.05 ? null : size,
       url: `https://mega.example/file/${code.toLowerCase()}${index}#key${between(1000, 9999)}`,
+      par2: false,
       downloadedAt: null,
     };
   });
+  // Some split archives come with a .par2 recovery file.
+  if (count > 1 && rand() < 0.35) {
+    links.push({
+      id: linkId++,
+      group: "C",
+      order: count,
+      fileName: `${code}.vol00+01.par2`,
+      sizeBytes: Math.round(total * 0.05),
+      url: `https://mega.example/file/${code.toLowerCase()}p#key${between(1000, 9999)}`,
+      par2: true,
+      downloadedAt: null,
+    });
+  }
+  return links;
 }
 
 function makeWorks(count: number): MockWork[] {
@@ -108,6 +123,7 @@ function makeWorks(count: number): MockWork[] {
       sizeBytes: hasArchive ? bytes : links.reduce((sum, link) => sum + (link.sizeBytes ?? 0), 0),
       linkCount: deleted ? 0 : links.length,
       linkBytes: deleted ? 0 : links.reduce((sum, link) => sum + (link.sizeBytes ?? 0), 0),
+      par2LinkCount: deleted ? 0 : links.filter((link) => link.par2).length,
       deleted,
       deletedAt: deleted ? daysAgo(between(1, 30)) : null,
       firstImportId: firstImport,
@@ -357,7 +373,8 @@ function seedDownloads(state: MockState) {
   });
   plans.sort((a, b) => a.startMs - b.startMs);
   for (const plan of plans) {
-    const links = plan.kind === "partial" ? plan.work.links.slice(0, 1) : plan.work.links;
+    const wanted = plan.work.links.filter((link) => !link.par2);
+    const links = plan.kind === "partial" ? wanted.slice(0, 1) : wanted;
     const download = createDownload(state, plan.work, links, plan.startMs - 2_000);
     let at = plan.startMs;
     download.items.forEach((item, position) => {
@@ -370,13 +387,18 @@ function seedDownloads(state: MockState) {
     settleSeeded(download, plan.startMs, at);
   }
   activeCodes.forEach((work, index) =>
-    createDownload(state, work, work.links, now - (activeCodes.length - index) * 4_000),
+    createDownload(
+      state,
+      work,
+      work.links.filter((link) => !link.par2),
+      now - (activeCodes.length - index) * 4_000,
+    ),
   );
 }
 
-/** `downloadedLinkCount` for a stored work. */
+/** `downloadedLinkCount` for a stored work: downloaded links that are not .par2 files. */
 export function downloadedLinkCount(work: MockWork) {
-  return work.links.filter((link) => link.downloadedAt).length;
+  return work.links.filter((link) => link.downloadedAt && !link.par2).length;
 }
 
 let jobCounter = 0;

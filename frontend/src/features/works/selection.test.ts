@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WorkLink, WorkListItem } from "@/lib/api";
 
 import {
+  countedFiles,
   defaultFileSelection,
   emptySelection,
   keepSelectableFiles,
@@ -28,6 +29,7 @@ function work(index: number, extra: Partial<WorkListItem> = {}): WorkListItem {
     sizeBytes: 300,
     linkCount: 3,
     linkBytes: 300,
+    par2LinkCount: 0,
     downloadedLinkCount: 0,
     downloadActive: false,
     deleted: false,
@@ -131,6 +133,29 @@ describe("requestSummary", () => {
       estimated: true,
     });
   });
+
+  it("leaves out .par2 files, estimating the size without them", () => {
+    expect(requestSummary([work(1, { linkCount: 4, linkBytes: 400, par2LinkCount: 1 })])).toEqual({
+      works: 1,
+      files: 3,
+      bytes: 300,
+      estimated: true,
+    });
+    // Every other file downloaded, or nothing but .par2 files: nothing to do.
+    expect(
+      requestSummary([
+        work(1, { linkCount: 4, par2LinkCount: 1, downloadedLinkCount: 3 }),
+        work(2, { linkCount: 1, par2LinkCount: 1 }),
+      ]),
+    ).toEqual({ works: 0, files: 0, bytes: 0, estimated: false });
+  });
+});
+
+describe("countedFiles", () => {
+  it("counts the links that are not .par2 files", () => {
+    expect(countedFiles(work(1, { linkCount: 4, par2LinkCount: 1 }))).toBe(3);
+    expect(countedFiles(work(1, { linkCount: 0 }))).toBe(0);
+  });
 });
 
 function link(id: number, extra: Partial<WorkLink> = {}): WorkLink {
@@ -141,6 +166,7 @@ function link(id: number, extra: Partial<WorkLink> = {}): WorkLink {
     fileName: `RJ01000001.part${id}.zip`,
     sizeBytes: 100 * id,
     url: `https://mega.example/file/${id}#k`,
+    par2: false,
     downloadedAt: null,
     activeDownload: null,
     ...extra,
@@ -154,16 +180,17 @@ describe("drawer file selection", () => {
     link(3, { activeDownload: { downloadId: 7, itemId: 21, status: "running", doneBytes: 10 } }),
     link(4, { activeDownload: { downloadId: 7, itemId: 22, status: "queued", doneBytes: 0 } }),
     link(5),
+    link(6, { fileName: "RJ01000001.vol00+01.par2", par2: true }),
   ];
 
-  it("checks files not yet downloaded and not in the queue", () => {
+  it("checks files not yet downloaded, not in the queue, and not .par2 files", () => {
     expect([...defaultFileSelection(links)]).toEqual([1, 5]);
     expect(defaultFileSelection([]).size).toBe(0);
   });
 
-  it("drops files that joined the queue or went away", () => {
-    const kept = keepSelectableFiles(new Set([1, 2, 3, 9]), links);
-    expect([...kept]).toEqual([1, 2]);
+  it("drops files that joined the queue or went away, and keeps a checked .par2 file", () => {
+    const kept = keepSelectableFiles(new Set([1, 2, 3, 6, 9]), links);
+    expect([...kept]).toEqual([1, 2, 6]);
   });
 
   it("sums the checked files' sizes", () => {

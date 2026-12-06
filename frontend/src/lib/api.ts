@@ -7,7 +7,8 @@ export type Session = { authRequired: boolean; authenticated: boolean; version: 
 
 export type Overview = {
   works: { active: number; removed: number };
-  links: { active: number; activeBytes: number; downloaded: number };
+  /** `downloaded` counts links that are not .par2 files; `par2` counts .par2 files. */
+  links: { active: number; activeBytes: number; par2: number; downloaded: number };
   index: { revision: number; entryCount: number; updatedAt: string | null };
   lastImport: ImportSummary | null;
   workIndex: { tokenRequired: boolean; tokenCount: number; envToken: boolean };
@@ -31,6 +32,9 @@ export type WorkListItem = {
   sizeBytes: number | null;
   linkCount: number;
   linkBytes: number;
+  /** Links that are .par2 files. */
+  par2LinkCount: number;
+  /** Downloaded links that are not .par2 files. */
   downloadedLinkCount: number;
   downloadActive: boolean;
   deleted: boolean;
@@ -61,6 +65,8 @@ export type WorkLink = {
   fileName: string | null;
   sizeBytes: number | null;
   url: string;
+  /** A .par2 file: left out of a request unless named. */
+  par2: boolean;
   downloadedAt: string | null;
   activeDownload: { downloadId: number; itemId: number; status: "queued" | "running"; doneBytes: number } | null;
 };
@@ -80,6 +86,7 @@ export type WorkDetail = {
   sizeBytes: number | null;
   linkCount: number;
   linkBytes: number;
+  par2LinkCount: number;
   downloadedLinkCount: number;
   deleted: boolean;
   deletedAt: string | null;

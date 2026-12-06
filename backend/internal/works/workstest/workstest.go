@@ -178,6 +178,10 @@ func InsertWork(t testing.TB, tx *sql.Tx, w Work) int64 {
 			t.Fatalf("add link: %v", err)
 		}
 	}
+	if _, err := tx.Exec(`UPDATE works SET par2_link_count = (SELECT COUNT(*) FROM download_links
+		WHERE work_id = ?1 AND is_deleted = 0 AND is_par2) WHERE id = ?1`, id); err != nil {
+		t.Fatalf("count par2 links: %v", err)
+	}
 	return id
 }
 

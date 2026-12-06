@@ -18,7 +18,10 @@ type Overview struct {
 	Links struct {
 		Active      int64 `json:"active"`
 		ActiveBytes int64 `json:"activeBytes"`
-		// Downloaded counts active links of active works with downloadedAt set.
+		// Par2 counts active links of active works that are .par2 files.
+		Par2 int64 `json:"par2"`
+		// Downloaded counts active links of active works that are not .par2
+		// files and have downloadedAt set.
 		Downloaded int64 `json:"downloaded"`
 	} `json:"links"`
 	Index IndexState `json:"index"`
@@ -46,10 +49,11 @@ func GetOverview(ctx context.Context, db *store.DB) (Overview, error) {
 		COALESCE(SUM(is_deleted = 1), 0),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_count END), 0),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_bytes END), 0),
+		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN par2_link_count END), 0),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN downloaded_link_count END), 0),
 		COALESCE(MAX(changed_revision), 0)
 		FROM works`).Scan(&o.Works.Active, &o.Works.Removed, &o.Links.Active, &o.Links.ActiveBytes,
-		&o.Links.Downloaded, &o.Index.Revision)
+		&o.Links.Par2, &o.Links.Downloaded, &o.Index.Revision)
 	if err != nil {
 		return o, fmt.Errorf("works: overview: %w", err)
 	}
