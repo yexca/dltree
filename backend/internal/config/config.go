@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -37,20 +38,28 @@ func (c Config) VoiceActorCreditsPath() string {
 // AuthRequired reports whether the admin UI needs a sign-in.
 func (c Config) AuthRequired() bool { return c.AdminPassword != "" }
 
-// Load reads the configuration through getenv (os.Getenv in production).
-func Load(getenv func(string) string) (Config, error) {
+// Load reads the configuration through lookup (os.LookupEnv in production).
+func Load(lookup func(string) (string, bool)) (Config, error) {
+	getenv := func(key string) string {
+		v, _ := lookup(key)
+		return v
+	}
 	get := func(key, def string) string {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
 			return v
 		}
 		return def
 	}
+	staticDir := "/app/static"
+	if v, ok := lookup("DLTREE_STATIC_DIR"); ok {
+		staticDir = strings.TrimSpace(v)
+	}
 	c := Config{
 		HTTPAddr:      get("DLTREE_HTTP_ADDR", "0.0.0.0:7648"),
 		ConfigDir:     get("DLTREE_CONFIG_DIR", "/config"),
 		CacheDir:      get("DLTREE_CACHE_DIR", "/cache"),
 		DownloadsDir:  get("DLTREE_DOWNLOADS_DIR", "/downloads"),
-		StaticDir:     get("DLTREE_STATIC_DIR", "/app/static"),
+		StaticDir:     staticDir,
 		AdminPassword: getenv("DLTREE_ADMIN_PASSWORD"),
 		IndexToken:    strings.TrimSpace(getenv("DLTREE_INDEX_TOKEN")),
 		MegaCmdDir:    get("DLTREE_MEGACMD_DIR", ""),
@@ -60,6 +69,9 @@ func Load(getenv func(string) string) (Config, error) {
 	uploadMB, err := positiveInt(get("DLTREE_UPLOAD_MAX_MB", "512"), "DLTREE_UPLOAD_MAX_MB")
 	if err != nil {
 		return Config{}, err
+	}
+	if int64(uploadMB) > math.MaxInt64>>20 {
+		return Config{}, fmt.Errorf("config: DLTREE_UPLOAD_MAX_MB is too large")
 	}
 	c.UploadMaxBytes = int64(uploadMB) << 20
 

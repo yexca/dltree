@@ -242,3 +242,27 @@ func TestFolderPreview(t *testing.T) {
 	_, err = h.q.FolderPreview(ctx, &bad, "")
 	expectHTTPError(t, err, http.StatusBadRequest, "invalid_request")
 }
+
+func TestRetrySkipsAlreadyQueuedLinks(t *testing.T) {
+	h := newHarness(t)
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.zip", 100), link(1, "b.zip", 200)}})
+	ctx := context.Background()
+
+	first := h.create(downloads.WorkRequest{Code: "RJ01000001"}).Downloads[0]
+	if _, err := h.q.Cancel(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Queue a.zip in a second download, then retry the first download:
+	// only b.zip should be re-queued, never a duplicate active item for a.zip.
+	second := h.create(downloads.WorkRequest{Code: "RJ01000001", LinkIDs: []int64{h.linkID("RJ01000001", "a.zip")}}).Downloads[0]
+	if second.Counts.Queued != 1 {
+		t.Fatalf("second = %+v", second)
+	}
+	retried, err := h.q.Retry(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Counts.Queued != 1 || retried.Counts.Canceled != 1 {
+		t.Fatalf("retried counts = %+v, want 1 queued + 1 canceled", retried.Counts)
+	}
+}

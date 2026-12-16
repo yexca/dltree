@@ -80,6 +80,12 @@ func TestRedactLink(t *testing.T) {
 			text:    "handle within public link FILE0001; key FOLDERKEY123/file/FILE0001; FOLDERKEY123",
 			secrets: []string{"FILE0001", "FOLDERKEY123"},
 		},
+		{
+			// Old-style folder-file link: must redact folder handle, folder key, and file handle.
+			url:     "https://mega.nz/#F!FOLDER01!FOLDERKEY123!FILE0001",
+			text:    "failed https://mega.nz/#F!FOLDER01!FOLDERKEY123 key FOLDERKEY123 file FILE0001",
+			secrets: []string{"FOLDER01", "FOLDERKEY123", "FILE0001"},
+		},
 	}
 	for _, c := range cases {
 		got := redactLink(c.text, c.url)
@@ -97,9 +103,10 @@ func TestRedactLink(t *testing.T) {
 }
 
 func TestGetMessage(t *testing.T) {
-	// Progress bars and the server notice go; a file in the destination keeps
-	// only its name.
+	// Progress bars, server notice, and .megaCmd paths go; a file in the
+	// destination keeps only its name.
 	out := "[Initiating MEGAcmd server in background. Log: /root/.megaCmd/megacmdserver.log]\n" +
+		"[ERR] Cannot read /root/.megaCmd/session\n" +
 		fixture(t, "derived/get-success.stderr") + fixture(t, "derived/get-success.stdout")
 	if got := getMessage(out, "https://mega.nz/file/AAAAAAAA#BBBBBBBB", "/downloads/.dltree-partial/7"); got != "Download finished: Example.zip" {
 		t.Fatalf("success message = %q", got)

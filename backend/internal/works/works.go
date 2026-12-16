@@ -289,7 +289,7 @@ func List(ctx context.Context, db *store.DB, p ListParams) (Page[ListItem], erro
 				out.Items[i].DownloadActive = true
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return out, fmt.Errorf("works: active downloads: %w", err)
 		}
 	}
@@ -489,7 +489,7 @@ func Get(ctx context.Context, db *store.DB, code string) (Detail, error) {
 		}
 		d.VoiceActors = append(d.VoiceActors, name)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return Detail{}, fmt.Errorf("works: get voice actors: %w", err)
 	}
 

@@ -166,15 +166,21 @@ func (s *server) bodyError(err error) error {
 }
 
 func boolField(part *multipart.Part, name string) (bool, error) {
-	b, err := io.ReadAll(io.LimitReader(part, 16))
+	b, err := io.ReadAll(io.LimitReader(part, 17))
 	if err != nil {
 		return false, err
 	}
-	v, err := strconv.ParseBool(strings.TrimSpace(string(b)))
-	if err != nil {
+	if len(b) > 16 {
 		return false, httpx.BadRequest(name + " must be true or false.")
 	}
-	return v, nil
+	switch strings.ToLower(strings.TrimSpace(string(b))) {
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	default:
+		return false, httpx.BadRequest(name + " must be true or false.")
+	}
 }
 
 // baseName keeps only the last element of a client file name, whichever
@@ -183,12 +189,12 @@ func baseName(name string) string {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
+	if len(name) > 255 {
+		name = strings.ToValidUTF8(name[:255], "")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "upload"
-	}
-	if len(name) > 255 {
-		name = strings.ToValidUTF8(name[:255], "")
 	}
 	return name
 }

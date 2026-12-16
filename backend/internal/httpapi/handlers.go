@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yexca/dltree/backend/internal/auth"
@@ -69,11 +70,18 @@ func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr := clientAddr(r)
-	if ok, retry := s.Throttle.Allow(addr); !ok {
+	rateLimited := func(retry time.Duration) {
 		e := httpx.NewError(http.StatusTooManyRequests, "rate_limited", "Too many failed sign-in attempts. Try again in a minute.")
 		e.RetryAfter = max(1, int(math.Ceil(retry.Seconds())))
 		httpx.WriteError(w, r, e)
+	}
+	if ok, retry := s.Throttle.Allow(addr); !ok {
+		rateLimited(retry)
 		return
+	}
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(5 * time.Second)); err == nil {
+		defer rc.SetReadDeadline(time.Time{})
 	}
 	var body struct {
 		Password string `json:"password"`
@@ -82,12 +90,17 @@ func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if !s.Sessions.CheckPassword(body.Password) {
-		s.Throttle.Fail(addr)
+	allowed, passed, retry := s.Throttle.Attempt(addr, func() bool {
+		return s.Sessions.CheckPassword(body.Password)
+	})
+	if !allowed {
+		rateLimited(retry)
+		return
+	}
+	if !passed {
 		httpx.WriteError(w, r, httpx.NewError(http.StatusUnauthorized, "unauthorized", "Wrong password."))
 		return
 	}
-	s.Throttle.Reset(addr)
 	id, expires, err := s.Sessions.Create(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)

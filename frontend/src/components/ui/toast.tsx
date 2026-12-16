@@ -1,5 +1,5 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/cn";
@@ -29,18 +29,44 @@ function toastDuration(kind: ToastKind) {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<number, number>>(new Map());
 
-  const remove = useCallback((id: number) => {
-    setItems((current) => current.filter((item) => item.id !== id));
+  const clearTimer = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
   }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const remove = useCallback(
+    (id: number) => {
+      clearTimer(id);
+      setItems((current) => current.filter((item) => item.id !== id));
+    },
+    [clearTimer],
+  );
 
   const notify = useCallback(
     (kind: ToastKind, message: string) => {
       const item = { id: nextId++, kind, message, durationMs: toastDuration(kind) };
-      setItems((current) => [...current.slice(-3), item]);
-      window.setTimeout(() => remove(item.id), item.durationMs);
+      setItems((current) => {
+        const dropped = current.length >= 4 ? current.slice(0, current.length - 3) : [];
+        for (const old of dropped) clearTimer(old.id);
+        return [...current.slice(-3), item];
+      });
+      const timer = window.setTimeout(() => remove(item.id), item.durationMs);
+      timersRef.current.set(item.id, timer);
     },
-    [remove],
+    [clearTimer, remove],
   );
 
   const value = useMemo<ToastContextValue>(

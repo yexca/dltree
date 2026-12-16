@@ -53,7 +53,8 @@
   "signIn": {
     "password": "Password",
     "submit": "Sign in",
-    "wrongPassword": "Wrong password."
+    "wrongPassword": "Wrong password.",
+    "cookieBlocked": "Sign-in succeeded, but the browser did not keep the session cookie. Check cookie settings or HTTPS configuration."
   },
   "overview": {
     "title": "Overview",

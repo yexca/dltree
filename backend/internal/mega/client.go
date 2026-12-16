@@ -223,6 +223,7 @@ func (c *Client) Login(ctx context.Context, req LoginRequest) (Status, error) {
 	}
 	res, err := c.run(ctx, "login", args...)
 	if err != nil {
+		c.invalidate()
 		return Status{}, c.commandError(ctx, err)
 	}
 	if herr := classifyLogin(res, code != "", req.Password, code); herr != nil {
@@ -269,9 +270,11 @@ func (c *Client) Logout(ctx context.Context) (Status, error) {
 	}
 	res, err := c.run(ctx, "logout")
 	if err != nil {
+		c.invalidate()
 		return Status{}, c.commandError(ctx, err)
 	}
 	if serverDown(res) {
+		c.invalidate()
 		return Status{}, httpx.NewError(http.StatusServiceUnavailable, "mega_unavailable", msgServerDown)
 	}
 	s, err := c.Status(ctx, true)

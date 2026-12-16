@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/yexca/dltree/backend/internal/store"
@@ -494,7 +495,11 @@ func (s *syncer) removeUnlisted(activeBefore, threshold int, allowLarge bool) er
 
 func linkTotals(links []link) (count, sum int64) {
 	for _, l := range links {
-		sum += l.Size
+		if l.Size > math.MaxInt64-sum {
+			sum = math.MaxInt64
+		} else {
+			sum += l.Size
+		}
 	}
 	return int64(len(links)), sum
 }

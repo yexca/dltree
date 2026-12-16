@@ -100,6 +100,7 @@ smoke: docker-build
 		echo "smoke: GET $$path -> $$code"; \
 	}; \
 	check 200 /healthz; \
+	check 200 /; grep -q 'DLTree' "$$body"; \
 	check 200 /api/session; grep -q '"authRequired"' "$$body"; \
 	check 401 /work-index/v1/health; \
 	check 200 /work-index/v1/health -H "Authorization: Bearer $(SMOKE_TOKEN)"; grep -q '"work-index"' "$$body"; \

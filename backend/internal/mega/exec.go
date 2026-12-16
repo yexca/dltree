@@ -14,7 +14,10 @@ import (
 )
 
 // outputCap bounds how much of each output stream a command may return.
-const outputCap = 16 << 10
+const (
+	outputCap          = 16 << 10
+	transfersOutputCap = 4 << 20
+)
 
 // waitDelay bounds how long a finished command may keep its output pipes
 // open through a child (MEGAcmd's server detaches and reopens its own output,
@@ -79,6 +82,10 @@ func (c *Client) resolve(name string) (string, bool) {
 // Errors: errNotInstalled, errTimeout, the caller's context error, or a
 // failure to start the command.
 func (c *Client) run(ctx context.Context, name string, args ...string) (result, error) {
+	return c.runWithCap(ctx, outputCap, name, args...)
+}
+
+func (c *Client) runWithCap(ctx context.Context, limit int, name string, args ...string) (result, error) {
 	path, ok := c.resolve(name)
 	if !ok {
 		return result{}, errNotInstalled
@@ -86,7 +93,8 @@ func (c *Client) run(ctx context.Context, name string, args ...string) (result, 
 	runCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	var stdout, stderr cappedBuffer
+	stdout := cappedBuffer{limit: limit}
+	stderr := cappedBuffer{limit: outputCap}
 	cmd := exec.CommandContext(runCtx, path, args...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -122,14 +130,20 @@ func (c *Client) run(ctx context.Context, name string, args ...string) (result, 
 	return res, fmt.Errorf("mega: run mega-%s: %w", name, err)
 }
 
-// cappedBuffer keeps the first outputCap bytes and discards the rest while
-// still reporting full writes, so the command never sees a broken pipe.
+// cappedBuffer keeps the first limit bytes (default outputCap) and discards
+// the rest while still reporting full writes, so the command never sees a
+// broken pipe.
 type cappedBuffer struct {
-	buf bytes.Buffer
+	buf   bytes.Buffer
+	limit int
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := outputCap - b.buf.Len(); room > 0 {
+	capBytes := b.limit
+	if capBytes <= 0 {
+		capBytes = outputCap
+	}
+	if room := capBytes - b.buf.Len(); room > 0 {
 		if len(p) > room {
 			b.buf.Write(p[:room])
 		} else {

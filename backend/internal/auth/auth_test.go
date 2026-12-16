@@ -139,6 +139,17 @@ func TestThrottle(t *testing.T) {
 	if ok, _ := th.Allow("192.0.2.1"); !ok {
 		t.Fatal("refused after reset")
 	}
+
+	// Attempt checks and records failures atomically.
+	for i := 0; i < 5; i++ {
+		allowed, passed, _ := th.Attempt("192.0.2.3", func() bool { return false })
+		if !allowed || passed {
+			t.Fatalf("attempt %d = %v, %v", i+1, allowed, passed)
+		}
+	}
+	if allowed, _, retry := th.Attempt("192.0.2.3", func() bool { return true }); allowed || retry <= 0 {
+		t.Fatalf("sixth attempt = %v, retry %v", allowed, retry)
+	}
 }
 
 func TestAPITokens(t *testing.T) {

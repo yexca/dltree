@@ -312,8 +312,10 @@ func removeUpload(path string) {
 	if path == "" {
 		return
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("could not delete upload", "err", err)
+	for _, p := range []string{path, path + "-shm", path + "-wal"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("could not delete upload", "err", err)
+		}
 	}
 }
 

@@ -235,7 +235,7 @@ func (r *importRun) open(ctx context.Context) (source, error) {
 	if r.kind == KindLegacySQLite {
 		return openLegacy(ctx, r.path)
 	}
-	return openWorkbook(r.path)
+	return openWorkbook(ctx, r.path)
 }
 
 // stampFinished sets finished_at again once the import has committed. The

@@ -19,5 +19,6 @@
 
 # Editors and OS
 .DS_Store
+.claude/
 .idea/
 .vscode/

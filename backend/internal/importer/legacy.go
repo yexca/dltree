@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -49,7 +50,11 @@ func openLegacy(ctx context.Context, filePath string) (*legacySource, error) {
 		// the drive as its authority: file:///C:/...
 		uriPath = "/" + uriPath
 	}
-	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"}).String()
+	rawQuery := "mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(5000)"
+	if _, err := os.Stat(abs + "-wal"); errors.Is(err, os.ErrNotExist) {
+		rawQuery += "&immutable=1"
+	}
+	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: rawQuery}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, unreadable("the database could not be opened", err)
@@ -63,6 +68,9 @@ func openLegacy(ctx context.Context, filePath string) (*legacySource, error) {
 		}
 	}()
 
+	if err := requireLegacyTables(ctx, db); err != nil {
+		return nil, unreadable("the file is not a DLTreeDownloader database", err)
+	}
 	var version string
 	if err := db.QueryRowContext(ctx, `SELECT value FROM schema_meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
 		return nil, unreadable("the file is not a DLTreeDownloader database", err)
@@ -160,12 +168,20 @@ func (ls *legacySource) Next() (sourceRow, bool, error) {
 }
 
 func (r *sourceRow) addLinkError(l legacyLink, msg string) {
+	raw := strings.TrimSpace(l.fileName.String)
+	if strings.TrimSpace(l.url.String) != "" {
+		if raw != "" {
+			raw += " [link]"
+		} else {
+			raw = "[link]"
+		}
+	}
 	r.Errors = append(r.Errors, rowError{
 		Row:      r.Row,
 		Code:     r.Code,
 		Type:     "invalid_mega_link_item",
 		Message:  msg,
-		RawValue: l.fileName.String + " " + l.url.String,
+		RawValue: redactRawLinks(raw),
 	})
 }
 
@@ -217,12 +233,32 @@ func (ls *legacySource) Close() error {
 	return errors.Join(errs...)
 }
 
+// requireLegacyTables verifies that the required legacy schema objects are
+// plain tables (not views or virtual tables) before querying them.
+func requireLegacyTables(ctx context.Context, db *sql.DB) error {
+	var n int
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'table'
+		  AND name IN ('schema_meta', 'works', 'download_links')
+		  AND upper(ltrim(COALESCE(sql, ''))) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 3 {
+		return errors.New("missing required legacy tables")
+	}
+	return nil
+}
+
 // legacyDownloads reads the legacy downloads table: per work, the newest
 // requested_at of a completed download. Times that do not parse are skipped.
 func legacyDownloads(ctx context.Context, db *sql.DB) (map[int64]string, error) {
 	out := map[int64]string{}
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'downloads'`).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'table' AND name = 'downloads'
+		  AND upper(ltrim(COALESCE(sql, ''))) NOT LIKE 'CREATE VIRTUAL TABLE%'`).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n == 0 {

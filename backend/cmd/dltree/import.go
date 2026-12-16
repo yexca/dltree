@@ -54,7 +54,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	file := files[0]
 
-	cfg, err := config.Load(os.Getenv)
+	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
 		fmt.Fprintf(stderr, "dltree import: %v\n", err)
 		return 1

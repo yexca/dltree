@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,7 +34,22 @@ type DB struct {
 	Read *sql.DB
 }
 
-const commonPragmas = "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+const (
+	writePragmas = "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	readPragmas  = "_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=query_only(1)"
+)
+
+func sqliteDSN(path, rawQuery string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	uriPath := filepath.ToSlash(abs)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: rawQuery}).String(), nil
+}
 
 // Open opens (creating if needed) the database at path, applies pending
 // migrations, and returns both pools.
@@ -50,7 +66,11 @@ func Open(ctx context.Context, path string, readConns int) (*DB, error) {
 		}
 	}
 
-	write, err := sql.Open("sqlite", path+"?"+commonPragmas+"&_txlock=immediate")
+	writeDSN, err := sqliteDSN(path, writePragmas)
+	if err != nil {
+		return nil, fmt.Errorf("store: resolve database path: %w", err)
+	}
+	write, err := sql.Open("sqlite", writeDSN)
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer: %w", err)
 	}
@@ -66,7 +86,12 @@ func Open(ctx context.Context, path string, readConns int) (*DB, error) {
 		return nil, err
 	}
 
-	read, err := sql.Open("sqlite", path+"?"+commonPragmas+"&_pragma=query_only(1)")
+	readDSN, err := sqliteDSN(path, readPragmas)
+	if err != nil {
+		write.Close()
+		return nil, fmt.Errorf("store: resolve database path: %w", err)
+	}
+	read, err := sql.Open("sqlite", readDSN)
 	if err != nil {
 		write.Close()
 		return nil, fmt.Errorf("store: open reader: %w", err)
@@ -177,7 +202,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		}
 		applied[v] = true
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("store: read schema_migrations: %w", err)
 	}
 	latest := 0
