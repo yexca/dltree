@@ -42,7 +42,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 func serve(ctx context.Context) error {
 	// 1. Configuration and directories.
-	cfg, err := config.Load(os.Getenv)
+	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
 		return err
 	}
@@ -98,19 +98,17 @@ func serve(ctx context.Context) error {
 	if err := queue.Recover(ctx); err != nil {
 		return fmt.Errorf("recover the download queue: %w", err)
 	}
-	queue.Start()
-	if ok, msg := queue.Availability(); !ok {
-		slog.Warn("downloads are unavailable", "reason", msg)
-	}
 
-	// 6. Listen.
+	// 6. Listen before starting background download work so a bind failure
+	// returns cleanly without racing db.Close().
 	jobManager := jobs.NewManager(jobs.DBImporter{DB: db})
+	workIndex := workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"})
 	handler := httpapi.New(httpapi.Options{
 		DB:             db,
 		Sessions:       sessions,
 		Jobs:           jobManager,
 		Downloads:      queue,
-		WorkIndex:      workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"}),
+		WorkIndex:      workIndex,
 		Mega:           megaHandler(megaClient),
 		StaticDir:      cfg.StaticDir,
 		UploadsDir:     cfg.UploadsDir(),
@@ -130,8 +128,19 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	queue.Start()
+	if ok, msg := queue.Availability(); !ok {
+		slog.Warn("downloads are unavailable", "reason", msg)
+	}
 	slog.Info("dltree listening", "addr", ln.Addr().String(), "version", buildinfo.Version,
 		"auth_required", cfg.AuthRequired())
+
+	waitBackground := func() {
+		sessions.Wait()
+		if w, ok := workIndex.(interface{ Wait() }); ok {
+			w.Wait()
+		}
+	}
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -142,6 +151,7 @@ func serve(ctx context.Context) error {
 		defer cancel()
 		jobManager.Shutdown(stopCtx)
 		queue.Shutdown(stopCtx)
+		waitBackground()
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
@@ -165,7 +175,7 @@ func serve(ctx context.Context) error {
 	if err := <-queueDone; err != nil {
 		slog.Warn("downloads did not stop in time", "err", err)
 	}
-	sessions.Wait()
+	waitBackground()
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)
 	}

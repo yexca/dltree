@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { countedFiles, pageSelection, type Selection } from "@/features/works/selection";
 import type { SortOrder, WorkListItem, WorkSort } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { formatBytes, formatNumber, formatRelative, formatSaleDate } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber, formatRelative, formatSaleDate } from "@/lib/format";
 import { locale } from "@/lib/i18n";
 import { useNow } from "@/lib/hooks";
 
@@ -265,7 +265,7 @@ export function WorksTable({
                     </td>
                     <td
                       className={cn("truncate px-3 py-2.5 text-right text-muted-foreground tabular", col.updated)}
-                      title={work.updatedAt}
+                      title={formatDateTime(work.updatedAt, lng)}
                     >
                       {formatRelative(work.updatedAt, now, lng)}
                     </td>

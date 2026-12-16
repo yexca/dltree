@@ -293,15 +293,26 @@ type outcome struct {
 // directory, decide the outcome, move the file into place, clean up.
 func (q *Queue) run(ri *runningItem) {
 	defer q.wg.Done()
+	wake := true
 	defer func() {
 		q.mu.Lock()
 		delete(q.running, ri.id)
 		q.mu.Unlock()
 		close(ri.finished)
-		q.Wake()
+		if wake {
+			q.Wake()
+		}
 	}()
 
+	q.mu.Lock()
+	preReason := ri.reason
+	q.mu.Unlock()
+	if preReason != stopNone {
+		return
+	}
+
 	if started, err := q.markRunning(ri); err != nil {
+		wake = false
 		slog.Error("start a download item", "item_id", ri.id, "err", err)
 		return
 	} else if !started {
@@ -357,14 +368,29 @@ func (q *Queue) run(ri *runningItem) {
 	}
 	if out.status == StatusCompleted {
 		target := filepath.Join(q.dir, filepath.FromSlash(ri.folder))
-		already, err := moveIntoPlace(ri.staging, target)
-		switch {
-		case err != nil:
-			slog.Error("move a downloaded file into place", "item_id", ri.id, "err", err)
-			out = outcome{status: StatusFailed, exitCode: out.exitCode, errorCode: ErrorMegaFailed,
-				message: "The downloaded file could not be moved into the download folder."}
-		case already:
-			out.message = "already present"
+		q.moveMu.Lock()
+		q.mu.Lock()
+		canceled := ri.reason == stopCanceled
+		q.mu.Unlock()
+		var (
+			already bool
+			err     error
+		)
+		if canceled {
+			out = outcome{status: StatusCanceled}
+		} else {
+			already, err = moveIntoPlace(ri.staging, target)
+		}
+		q.moveMu.Unlock()
+		if !canceled {
+			switch {
+			case err != nil:
+				slog.Error("move a downloaded file into place", "item_id", ri.id, "err", err)
+				out = outcome{status: StatusFailed, exitCode: out.exitCode, errorCode: ErrorMegaFailed,
+					message: "The downloaded file could not be moved into the download folder."}
+			case already:
+				out.message = "already present"
+			}
 		}
 	}
 	if err := os.RemoveAll(ri.staging); err != nil {
@@ -387,6 +413,10 @@ func (q *Queue) run(ri *runningItem) {
 func (q *Queue) decide(ri *runningItem, reason stopReason, ran bool, res GetResult, getErr error) outcome {
 	msg := q.cleanMessage(res.Message, ri.staging)
 	exit := res.ExitCode
+	var exitPtr *int
+	if exit >= 0 {
+		exitPtr = &exit
+	}
 	if reason == stopCanceled {
 		return outcome{status: StatusCanceled}
 	}
@@ -404,24 +434,24 @@ func (q *Queue) decide(ri *runningItem, reason stopReason, ran bool, res GetResu
 	switch res.Problem {
 	case ProblemNone:
 		if exit != 0 {
-			return outcome{status: StatusFailed, exitCode: &exit, errorCode: ErrorMegaFailed, message: msg}
+			return outcome{status: StatusFailed, exitCode: exitPtr, errorCode: ErrorMegaFailed, message: msg}
 		}
 		entries, _ := os.ReadDir(ri.staging)
 		if len(entries) == 0 {
 			if msg == "" {
 				msg = "mega-get finished without writing a file."
 			}
-			return outcome{status: StatusFailed, exitCode: &exit, errorCode: ErrorMegaFailed, message: msg}
+			return outcome{status: StatusFailed, exitCode: exitPtr, errorCode: ErrorMegaFailed, message: msg}
 		}
-		return outcome{status: StatusCompleted, exitCode: &exit}
+		return outcome{status: StatusCompleted, exitCode: exitPtr}
 	case ProblemQuota:
-		return outcome{status: StatusQueued, exitCode: &exit, message: msg, pause: PauseMegaQuota}
+		return outcome{status: StatusQueued, exitCode: exitPtr, message: msg, pause: PauseMegaQuota}
 	case ProblemUnavailable:
-		return outcome{status: StatusQueued, exitCode: &exit, message: msg, pause: PauseMegaUnavail}
+		return outcome{status: StatusQueued, exitCode: exitPtr, message: msg, pause: PauseMegaUnavail}
 	case ProblemLinkUnavailable:
-		return outcome{status: StatusFailed, exitCode: &exit, errorCode: ErrorLinkUnavailable, message: msg}
+		return outcome{status: StatusFailed, exitCode: exitPtr, errorCode: ErrorLinkUnavailable, message: msg}
 	default:
-		return outcome{status: StatusFailed, exitCode: &exit, errorCode: ErrorMegaFailed, message: msg}
+		return outcome{status: StatusFailed, exitCode: exitPtr, errorCode: ErrorMegaFailed, message: msg}
 	}
 }
 
@@ -438,8 +468,8 @@ func humanDuration(d time.Duration) string {
 // cleanMessage removes the downloads directory (and so the staging path)
 // from MEGAcmd's text and keeps its last 1,000 characters.
 func (q *Queue) cleanMessage(msg, _ string) string {
-	if q.dirPattern != nil {
-		msg = q.dirPattern.ReplaceAllString(msg, "")
+	for _, pat := range q.dirPatterns {
+		msg = pat.ReplaceAllString(msg, "")
 	}
 	msg = strings.TrimSpace(msg)
 	if n := utf8.RuneCountInString(msg); n > maxMessageChars {
@@ -447,6 +477,26 @@ func (q *Queue) cleanMessage(msg, _ string) string {
 		msg = strings.TrimSpace(string(r[len(r)-maxMessageChars:]))
 	}
 	return msg
+}
+
+func dirPatterns(dir string) []*regexp.Regexp {
+	var pats []*regexp.Regexp
+	seen := map[string]bool{}
+	add := func(d string) {
+		if d == "" || seen[d] {
+			return
+		}
+		seen[d] = true
+		if p := pathPattern(d); p != nil {
+			pats = append(pats, p)
+		}
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		add(abs)
+	}
+	add(filepath.Clean(dir))
+	add(dir)
+	return pats
 }
 
 // pathPattern matches the downloads directory, with either separator, and
@@ -484,6 +534,10 @@ func (q *Queue) sampleLoop(ri *runningItem, stop <-chan struct{}) {
 		n := stagedBytes(ri.staging)
 		if n > last {
 			last, lastGrowth = n, q.now()
+		} else if n < last {
+			// A restarted transfer may truncate or recreate its temp file;
+			// lower the watermark so subsequent progress refreshes lastGrowth.
+			last = n
 		}
 		ri.done.Store(min(n, ri.size))
 		if q.now().Sub(lastGrowth) >= q.stall {

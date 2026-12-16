@@ -11,6 +11,7 @@ services:
       TZ: ${TZ:-UTC}
       DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
       DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
+      DLTREE_SESSION_COOKIE_SECURE: ${DLTREE_SESSION_COOKIE_SECURE:-false}
       DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
     volumes:
       # The database. Under mega/, the MEGAcmd session: it opens the MEGA

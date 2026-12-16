@@ -132,7 +132,10 @@ function SummaryCard({ download }: { download: Download }) {
       <CardContent className="space-y-4">
         {isActive(download) ? (
           <div className="space-y-1.5">
-            <ProgressBar fraction={fraction ?? 0} label={t("downloads.active.progress", { code: download.workCode })} />
+            <ProgressBar
+              fraction={download.status === "running" ? fraction : (fraction ?? 0)}
+              label={t("downloads.active.progress", { code: download.workCode })}
+            />
             <div className="text-xs text-muted-foreground tabular">
               {t("downloads.active.bytes", {
                 done: formatBytes(download.doneBytes, lng),
@@ -243,7 +246,7 @@ function ItemsCard({ download }: { download: Download }) {
               const fraction = byteFraction(item.doneBytes, item.sizeBytes);
               return (
                 <tr key={item.id} className="border-b align-top last:border-b-0">
-                  <td className="px-3 py-2 text-right tabular">{formatNumber(item.position, lng)}</td>
+                  <td className="px-3 py-2 text-right tabular">{formatNumber(item.position + 1, lng)}</td>
                   <td
                     className={cn(
                       "truncate px-3 py-2 font-mono text-[0.8125rem]",

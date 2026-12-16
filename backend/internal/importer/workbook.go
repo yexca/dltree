@@ -2,9 +2,11 @@ package importer
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -12,24 +14,51 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-var rawOpts = excelize.Options{RawCellValue: true}
+const (
+	maxWorkbookUnzipBytes   = 2 << 30  // 2 GiB total uncompressed XML limit
+	maxWorkbookAuxEntrySize = 64 << 20 // 64 MiB cap on non-streaming ZIP entries
+	maxDimensionScanBytes   = 2 << 20  // 2 MiB cap when scanning for <dimension>
+)
+
+var rawOpts = excelize.Options{
+	RawCellValue:   true,
+	UnzipSizeLimit: maxWorkbookUnzipBytes,
+}
 
 // workbookSource streams the first worksheet of an .xlsx file.
 type workbookSource struct {
+	ctx      context.Context
 	file     *excelize.File
 	rows     *excelize.Rows
+	tmpDir   string
 	cols     map[string]int
 	date1904 bool
 	total    int
 	rowNum   int
 }
 
-func openWorkbook(filePath string) (*workbookSource, error) {
-	f, err := excelize.OpenFile(filePath, rawOpts)
+func openWorkbook(ctx context.Context, filePath string) (*workbookSource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := checkZipLimits(filePath); err != nil {
+		return nil, unreadable("the file is not a readable workbook", err)
+	}
+	tmpDir, err := os.MkdirTemp("", "dltree-xlsx-*")
 	if err != nil {
 		return nil, unreadable("the file is not a readable workbook", err)
 	}
-	ws := &workbookSource{file: f}
+	opts := rawOpts
+	opts.TmpDir = tmpDir
+	f, err := excelize.OpenFile(filePath, opts)
+	if err != nil {
+		if f != nil {
+			_ = f.Close()
+		}
+		_ = os.RemoveAll(tmpDir)
+		return nil, unreadable("the file is not a readable workbook", err)
+	}
+	ws := &workbookSource{ctx: ctx, file: f, tmpDir: tmpDir}
 	ok := false
 	defer func() {
 		if !ok {
@@ -81,10 +110,38 @@ func openWorkbook(filePath string) (*workbookSource, error) {
 	return ws, nil
 }
 
+// checkZipLimits rejects archives whose declared uncompressed sizes exceed
+// the workbook limits or whose in-memory auxiliary entries are oversized.
+func checkZipLimits(filePath string) error {
+	zr, err := zip.OpenReader(filePath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	var total uint64
+	for _, f := range zr.File {
+		sz := f.UncompressedSize64
+		if total > maxWorkbookUnzipBytes || sz > maxWorkbookUnzipBytes-total {
+			return errors.New("workbook uncompressed size exceeds limit")
+		}
+		total += sz
+		streaming := f.Name == "xl/sharedStrings.xml" || strings.HasPrefix(f.Name, "xl/worksheets/sheet")
+		if !streaming && sz > maxWorkbookAuxEntrySize {
+			return errors.New("workbook entry exceeds size limit")
+		}
+	}
+	return nil
+}
+
 func (ws *workbookSource) Total() int { return ws.total }
 
 func (ws *workbookSource) Next() (sourceRow, bool, error) {
 	for ws.rows.Next() {
+		if ws.ctx != nil {
+			if err := ws.ctx.Err(); err != nil {
+				return sourceRow{}, false, err
+			}
+		}
 		ws.rowNum++
 		cells, err := ws.rows.Columns(rawOpts)
 		if err != nil {
@@ -130,6 +187,10 @@ func (ws *workbookSource) Close() error {
 	if ws.file != nil {
 		errs = append(errs, ws.file.Close())
 		ws.file = nil
+	}
+	if ws.tmpDir != "" {
+		errs = append(errs, os.RemoveAll(ws.tmpDir))
+		ws.tmpDir = ""
 	}
 	return errors.Join(errs...)
 }
@@ -196,7 +257,7 @@ func worksheetLastRow(filePath string) int {
 		return 0
 	}
 	defer rc.Close()
-	dec := xml.NewDecoder(rc)
+	dec := xml.NewDecoder(io.LimitReader(rc, maxDimensionScanBytes))
 	for {
 		tok, err := dec.Token()
 		if err != nil {

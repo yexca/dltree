@@ -246,7 +246,7 @@ export function Shell({ children }: { children: ReactNode }) {
 function MobileDownloadsIndicator() {
   const { t } = useTranslation();
   const { status } = useQueue();
-  if (!status || status.running + status.queued === 0) return null;
+  if (!status || (!status.paused && status.running + status.queued === 0)) return null;
   return (
     <button
       type="button"

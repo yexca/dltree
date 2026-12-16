@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -17,8 +18,8 @@ type Throttle struct {
 	failures map[string][]time.Time
 }
 
-// maxTrackedAddrs bounds the throttle's memory; past it, addresses with no
-// recent failure are dropped.
+// maxTrackedAddrs bounds the throttle's memory; past it, expired entries are
+// pruned and, if still full, the oldest tracked addresses are evicted.
 const maxTrackedAddrs = 10000
 
 // NewThrottle returns the sign-in throttle: 5 failures a minute.
@@ -38,27 +39,32 @@ func (t *Throttle) SetClock(now func() time.Time) {
 func (t *Throttle) Allow(addr string) (ok bool, retryAfter time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.allowLocked(addr, t.now())
+}
+
+// Attempt checks the throttle for addr, runs check while holding the lock,
+// and records a failure or resets on success atomically so concurrent sign-in
+// requests from the same address cannot bypass the limit.
+func (t *Throttle) Attempt(addr string, check func() bool) (allowed, passed bool, retryAfter time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	now := t.now()
-	recent := t.recent(addr, now)
-	if len(recent) < t.Limit {
-		return true, 0
+	if ok, retry := t.allowLocked(addr, now); !ok {
+		return false, false, retry
 	}
-	return false, recent[len(recent)-t.Limit].Add(t.Window).Sub(now)
+	if check() {
+		delete(t.failures, addr)
+		return true, true, 0
+	}
+	t.recordFailureLocked(addr, now)
+	return true, false, 0
 }
 
 // Fail records a failed attempt from addr.
 func (t *Throttle) Fail(addr string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	now := t.now()
-	if len(t.failures) >= maxTrackedAddrs {
-		for a := range t.failures {
-			if len(t.recent(a, now)) == 0 {
-				delete(t.failures, a)
-			}
-		}
-	}
-	t.failures[addr] = append(t.recent(addr, now), now)
+	t.recordFailureLocked(addr, t.now())
 }
 
 // Reset forgets addr's failures after a successful sign-in.
@@ -66,6 +72,38 @@ func (t *Throttle) Reset(addr string) {
 	t.mu.Lock()
 	delete(t.failures, addr)
 	t.mu.Unlock()
+}
+
+func (t *Throttle) allowLocked(addr string, now time.Time) (bool, time.Duration) {
+	recent := t.recent(addr, now)
+	if len(recent) < t.Limit {
+		return true, 0
+	}
+	return false, recent[len(recent)-t.Limit].Add(t.Window).Sub(now)
+}
+
+func (t *Throttle) recordFailureLocked(addr string, now time.Time) {
+	if _, exists := t.failures[addr]; !exists && len(t.failures) >= maxTrackedAddrs {
+		for a := range t.failures {
+			t.recent(a, now)
+		}
+		if len(t.failures) >= maxTrackedAddrs {
+			type entry struct {
+				addr string
+				last time.Time
+			}
+			all := make([]entry, 0, len(t.failures))
+			for a, list := range t.failures {
+				all = append(all, entry{addr: a, last: list[len(list)-1]})
+			}
+			slices.SortFunc(all, func(a, b entry) int { return a.last.Compare(b.last) })
+			evict := len(all) - maxTrackedAddrs*3/4
+			for i := 0; i < evict && i < len(all); i++ {
+				delete(t.failures, all[i].addr)
+			}
+		}
+	}
+	t.failures[addr] = append(t.recent(addr, now), now)
 }
 
 // recent drops failures older than the window and returns the rest.

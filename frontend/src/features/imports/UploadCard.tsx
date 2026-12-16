@@ -70,7 +70,7 @@ export function UploadCard({ onFinished }: { onFinished: () => void }) {
   const finish = async (job: Job, signal: AbortSignal) => {
     finishedJobs.current.add(job.id);
     let summary: ImportSummary | null = null;
-    if (job.importId !== null) summary = await api.import(job.importId).catch(() => null);
+    if (job.importId !== null) summary = await api.import(job.importId, signal).catch(() => null);
     if (signal.aborted) return;
     setPhase({ kind: "done", job, summary });
     if (job.status === "completed") toast.success(t("imports.upload.toastCompleted", { name: job.sourceName }));
@@ -195,7 +195,10 @@ export function UploadCard({ onFinished }: { onFinished: () => void }) {
             className="sr-only"
             tabIndex={-1}
             aria-label={t("imports.upload.choose")}
-            onChange={(event) => choose(event.target.files)}
+            onChange={(event) => {
+              choose(event.target.files);
+              event.target.value = "";
+            }}
           />
         </div>
 

@@ -23,7 +23,7 @@ func runHealthcheck(ctx context.Context, args []string, _, stderr io.Writer) int
 		fmt.Fprintln(stderr, "Usage: dltree healthcheck")
 		return 2
 	}
-	cfg, err := config.Load(os.Getenv)
+	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
 		fmt.Fprintf(stderr, "dltree healthcheck: %v\n", err)
 		return 1

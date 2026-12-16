@@ -52,6 +52,9 @@ func newWorkIndex(db *store.DB, opts Options) *handler {
 	return h
 }
 
+// Wait blocks until any in-flight background last_used_at updates finish.
+func (h *handler) Wait() { h.touches.Wait() }
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.authorize(r); err != nil {
 		h.fail(w, r, err)

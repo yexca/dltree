@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -67,10 +68,17 @@ type plannedWork struct {
 	skip   string
 }
 
+func addSaturating(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
 func (p plannedWork) bytes() int64 {
 	var n int64
 	for _, l := range p.links {
-		n += l.size
+		n = addSaturating(n, l.size)
 	}
 	return n
 }
@@ -198,7 +206,7 @@ func (q *Queue) checkSpace(ctx context.Context, requested int64) error {
 	q.mu.Lock()
 	minFree := q.minFreeMB << 20
 	q.mu.Unlock()
-	if free-pending-requested < minFree {
+	if free < minFree || pending > free-minFree || requested > free-minFree-pending {
 		return httpx.NewError(http.StatusInsufficientStorage, "insufficient_storage", fmt.Sprintf(
 			"Not enough free space: %s free, %s pending in the queue, %s requested, and %s must stay free.",
 			formatBytes(free), formatBytes(pending), formatBytes(requested), formatBytes(minFree)))
@@ -236,7 +244,7 @@ func (q *Queue) Create(ctx context.Context, reqs []WorkRequest) (CreateResult, e
 	}
 	var requested int64
 	for _, p := range planned {
-		requested += p.bytes()
+		requested = addSaturating(requested, p.bytes())
 	}
 	if err := q.checkSpace(ctx, requested); err != nil {
 		return res, err
@@ -368,7 +376,12 @@ func (q *Queue) Retry(ctx context.Context, id int64) (Download, error) {
 	var bytes int64
 	var exists int
 	if err := q.db.Read.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM downloads WHERE id = ?),
-		COALESCE(SUM(size_bytes), 0) FROM download_items WHERE download_id = ? AND status IN ('failed', 'canceled')`,
+		COALESCE(SUM(size_bytes), 0) FROM download_items
+		WHERE download_id = ? AND status IN ('failed', 'canceled')
+		  AND NOT EXISTS (
+			SELECT 1 FROM download_items o
+			WHERE o.link_id = download_items.link_id AND o.status IN ('queued', 'running')
+		  )`,
 		id, id).Scan(&exists, &bytes); err != nil {
 		return Download{}, fmt.Errorf("downloads: retry: %w", err)
 	}
@@ -388,7 +401,12 @@ func (q *Queue) Retry(ctx context.Context, id int64) (Download, error) {
 	defer tx.Rollback()
 	now := q.timestamp()
 	r, err := tx.ExecContext(ctx, `UPDATE download_items SET status = 'queued', exit_code = NULL, error_code = NULL,
-		message = NULL, finished_at = NULL WHERE download_id = ? AND status IN ('failed', 'canceled')`, id)
+		message = NULL, finished_at = NULL
+		WHERE download_id = ? AND status IN ('failed', 'canceled')
+		  AND NOT EXISTS (
+			SELECT 1 FROM download_items o
+			WHERE o.link_id = download_items.link_id AND o.status IN ('queued', 'running')
+		  )`, id)
 	if err != nil {
 		return Download{}, fmt.Errorf("downloads: retry: %w", err)
 	}
@@ -424,13 +442,21 @@ func (q *Queue) SetPaused(ctx context.Context, paused bool) (QueueStatus, error)
 }
 
 // setPause changes the pause state in memory at once (so the scheduler sees
-// it) and stores it.
-func (q *Queue) setPause(ctx context.Context, paused bool, reason PauseReason) error {
+// it) and stores it, rolling back the in-memory change if storing fails.
+func (q *Queue) setPause(ctx context.Context, paused bool, reason PauseReason) (retErr error) {
 	q.pauseMu.Lock()
 	defer q.pauseMu.Unlock()
 	q.mu.Lock()
+	prevPaused, prevReason := q.paused, q.pauseReason
 	q.paused, q.pauseReason = paused, reason
 	q.mu.Unlock()
+	defer func() {
+		if retErr != nil {
+			q.mu.Lock()
+			q.paused, q.pauseReason = prevPaused, prevReason
+			q.mu.Unlock()
+		}
+	}()
 	tx, err := q.db.Write.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("downloads: store pause: %w", err)

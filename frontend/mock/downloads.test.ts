@@ -39,7 +39,7 @@ describe("renderFolder", () => {
   });
 
   it("guards reserved names and long segments", () => {
-    expect(renderFolder("{title}", { ...exampleWork, title: "con.txt" })).toBe("con.txt_");
+    expect(renderFolder("{title}", { ...exampleWork, title: "con.txt" })).toBe("con_.txt");
     const long = renderFolder("{title}", { ...exampleWork, title: "あ".repeat(100) });
     expect(Buffer.byteLength(long, "utf8")).toBeLessThanOrEqual(200);
   });

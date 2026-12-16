@@ -19,29 +19,42 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
     fetcherRef.current = fetcher;
   });
   const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState<{ data: T | undefined; error: unknown; loading: boolean }>({
+  const [state, setState] = useState<{
+    data: T | undefined;
+    error: unknown;
+    settledKey: string | null;
+    settledNonce: number;
+  }>({
     data: undefined,
     error: undefined,
-    loading: key !== null,
+    settledKey: null,
+    settledNonce: -1,
   });
 
   useEffect(() => {
     if (key === null) return;
     const controller = new AbortController();
-    setState((current) => ({ ...current, loading: true }));
     fetcherRef.current(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setState({ data, error: undefined, loading: false });
+        if (!controller.signal.aborted) {
+          setState({ data, error: undefined, settledKey: key, settledNonce: nonce });
+        }
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setState((current) => ({ data: current.data, error, loading: false }));
+        if (!controller.signal.aborted) {
+          setState((current) => ({ data: current.data, error, settledKey: key, settledNonce: nonce }));
+        }
       },
     );
     return () => controller.abort();
   }, [key, nonce]);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
-  return { ...state, reload };
+  if (key === null) {
+    return { data: undefined, error: undefined, loading: false, reload };
+  }
+  const loading = state.settledKey !== key || state.settledNonce !== nonce;
+  return { data: state.data, error: state.error, loading, reload };
 }
 
 export type PollOutcome<T> = { ok: true; data: T } | { ok: false; error: unknown };
@@ -118,15 +131,16 @@ export function useInterval(callback: () => void, intervalMs: number | null) {
 }
 
 export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (notify) => {
+  const subscribe = useCallback(
+    (notify: () => void) => {
       const list = window.matchMedia(query);
       list.addEventListener("change", notify);
       return () => list.removeEventListener("change", notify);
     },
-    () => window.matchMedia(query).matches,
-    () => false,
+    [query],
   );
+  const getSnapshot = useCallback(() => window.matchMedia(query).matches, [query]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
 
 /** A value that follows `value` after it has stayed unchanged for `delayMs`. */

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useSession } from "@/app/session";
 import { BaseUrlRow } from "@/components/base-url";
 import { CopyButton } from "@/components/copy-button";
+import { DetailRow } from "@/components/details";
 import { ErrorCard, Notice } from "@/components/feedback";
 import { PageColumn, PageHeader } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
@@ -39,9 +40,10 @@ export function SettingsPage() {
             <CardTitle>{t("settings.about.title")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3 text-sm">
-              <dt className="text-muted-foreground">{t("settings.about.version")}</dt>
-              <dd className="tabular">{session.version}</dd>
+            <dl>
+              <DetailRow layout="responsive" label={t("settings.about.version")}>
+                <span className="tabular">{session.version}</span>
+              </DetailRow>
             </dl>
           </CardContent>
         </Card>
@@ -457,7 +459,7 @@ function DownloadSettingsCard() {
     }
   };
 
-  const previewProblem = template === "" ? t("settings.downloads.templateEmpty") : null;
+  const previewProblem = stored !== undefined && template === "" ? t("settings.downloads.templateEmpty") : null;
   const previewError = !preview.loading && preview.error ? errorText(preview.error) : null;
 
   return (

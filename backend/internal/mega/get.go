@@ -206,6 +206,9 @@ func isPublicLink(url string) bool {
 func getMessage(out, url, dir string) string {
 	out = redactLink(out, url)
 	if dir != "" {
+		if sep := string(filepath.Separator); sep != "/" {
+			out = strings.ReplaceAll(out, dir+sep, "")
+		}
 		out = strings.ReplaceAll(out, dir+"/", "")
 		out = strings.ReplaceAll(out, dir, "[download folder]")
 	}
@@ -216,6 +219,7 @@ func getMessage(out, url, dir string) string {
 		case line == "",
 			strings.HasPrefix(line, "TRANSFERRING ||"),
 			strings.HasPrefix(line, "[Initiating MEGAcmd server"),
+			strings.Contains(line, ".megaCmd"),
 			strings.Trim(line, "-") == "":
 			continue
 		}
@@ -260,8 +264,13 @@ func redactLink(s, url string) string {
 	}
 	if i := strings.Index(url, "#"); i >= 0 {
 		frag := url[i+1:]
-		if j := strings.LastIndex(frag, "!"); j >= 0 {
-			parts = append(parts, frag[j+1:])
+		for _, seg := range strings.Split(frag, "!") {
+			if seg != "" {
+				parts = append(parts, seg)
+				if j := strings.Index(seg, "/"); j >= 0 {
+					parts = append(parts, seg[:j])
+				}
+			}
 		}
 		if j := strings.Index(frag, "/"); j >= 0 {
 			parts = append(parts, frag[:j]) // a folder key before "/file/..."
@@ -316,7 +325,7 @@ func (c *Client) CancelDownloadTo(ctx context.Context, dir string) error {
 		dir = abs
 	}
 	dir = filepath.Clean(dir)
-	res, err := c.run(ctx, "transfers", transfersArgs...)
+	res, err := c.runWithCap(ctx, transfersOutputCap, "transfers", transfersArgs...)
 	if err != nil {
 		return transfersError(err)
 	}

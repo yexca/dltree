@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -113,6 +114,11 @@ func TestLegacyImport(t *testing.T) {
 	if !reflect.DeepEqual(summary, wantErrs) {
 		t.Fatalf("errors = %v", summary)
 	}
+	for _, x := range errs {
+		if strings.Contains(x.RawValue.String, "mega.example") {
+			t.Fatalf("legacy import error leaked URL: %q", x.RawValue.String)
+		}
+	}
 	if fileSum(t, path) != sumBefore {
 		t.Fatal("legacy database was modified")
 	}
@@ -138,6 +144,27 @@ func TestLegacyNotADLTreeDatabase(t *testing.T) {
 	}
 	if _, err := other.Exec(`CREATE TABLE notes(id INTEGER)`); err != nil {
 		t.Fatal(err)
+	}
+	other.Close()
+	db := openTestDB(t)
+	mustFail(t, db, path, fullSync(), "unreadable_file")
+}
+
+func TestLegacyRejectsViews(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "view.db")
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT)`,
+		`INSERT INTO schema_meta VALUES ('schema_version', '1')`,
+		`CREATE VIEW works AS SELECT 1 AS id, 'RJ01000001' AS work_code, 0 AS is_deleted`,
+		`CREATE TABLE download_links(id INTEGER PRIMARY KEY)`,
+	} {
+		if _, err := other.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	other.Close()
 	db := openTestDB(t)
