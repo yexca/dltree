@@ -20,7 +20,7 @@ import { ProgressBar } from "@/features/imports/ProgressBar";
 import { api, ApiError, type MegaStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
-import { formatBytes, formatRelative } from "@/lib/format";
+import { formatBytes, formatDateTime, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
@@ -104,7 +104,7 @@ function StatusCard({ status, accountAction }: { status: MegaStatus; accountActi
     <Card>
       <CardHeader>
         <CardTitle>{t("mega.status")}</CardTitle>
-        <span className="text-xs text-muted-foreground" title={status.checkedAt}>
+        <span className="text-xs text-muted-foreground" title={formatDateTime(status.checkedAt, lng)}>
           {t("mega.checked", { time: formatRelative(status.checkedAt, now, lng) })}
         </span>
       </CardHeader>
@@ -283,7 +283,7 @@ function SignOutButton({ onSignedOut }: { onSignedOut: (status: MegaStatus) => v
     try {
       const status = await api.megaLogout();
       setConfirming(false);
-      toast.success(t("mega.signOutDone"));
+      if (!status.loggedIn && !status.message) toast.success(t("mega.signOutDone"));
       queue.refresh();
       onSignedOut(status);
     } catch (caught) {

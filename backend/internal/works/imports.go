@@ -170,7 +170,7 @@ func ListImportErrors(ctx context.Context, db *store.DB, importID int64, errorTy
 		}
 		out.Types = append(out.Types, t)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return out, fmt.Errorf("works: import error types: %w", err)
 	}
 

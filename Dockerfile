@@ -4,15 +4,13 @@
 # build host's platform and cross-compile; only the runtime stage is per
 # target platform (linux/amd64 and linux/arm64).
 
-# 1. Web UI. The stage tolerates a tree without frontend/package.json (it
-# leaves an empty dist/), so the image builds before the frontend exists.
+# 1. Web UI.
 FROM --platform=$BUILDPLATFORM node:24-bookworm AS frontend
 WORKDIR /src/frontend
-# .nvmrc anchors each COPY so the frontend* wildcards may match nothing.
-COPY .nvmrc frontend*/package*.json ./
-RUN if [ -f package.json ]; then npm ci; fi
-COPY .nvmrc frontend* ./
-RUN if [ -f package.json ]; then npm run build; else mkdir -p dist; fi
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
 # 2. Server binary.
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS backend

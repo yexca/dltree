@@ -175,7 +175,11 @@ export function renderFolder(template: string, work: TemplateWork): string {
       out = out.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_");
       out = trimEnds(out.replace(/\s+/g, " "));
       if (!out) out = "unknown";
-      if (reserved.test(out.split(".")[0])) out += "_";
+      const dot = out.indexOf(".");
+      const stem = (dot >= 0 ? out.slice(0, dot) : out).replace(/ +$/, "");
+      if (reserved.test(stem)) {
+        out = dot >= 0 ? `${stem}_${out.slice(dot)}` : `${out}_`;
+      }
       out = trimEnds(cutBytes(out, 200));
       return out || "unknown";
     })
@@ -311,7 +315,7 @@ export function createDownload(state: MockState, work: MockWork, links: MockLink
     items: links.map((link, index) => ({
       id: queue.nextItemId++,
       linkId: link.id,
-      position: index + 1,
+      position: index,
       fileName: link.fileName,
       sizeBytes: link.sizeBytes,
       status: "queued",
@@ -435,12 +439,14 @@ export function requestDownloads(state: MockState, body: Record<string, unknown>
     if (byDefault) {
       links = work.links.filter((link) => !link.downloadedAt && !link.par2);
     } else if (Array.isArray(entry.linkIds) && entry.linkIds.length > 0) {
-      links = entry.linkIds.map((id) => {
+      const wanted = new Set<number>();
+      for (const id of entry.linkIds) {
         const link = work.links.find((candidate) => candidate.id === id);
         if (!link)
           throw new MockHttpError(400, "invalid_request", `Link ${String(id)} is not an active link of ${work.code}.`);
-        return link;
-      });
+        wanted.add(link.id);
+      }
+      links = work.links.filter((link) => wanted.has(link.id));
     } else {
       throw new MockHttpError(400, "invalid_request", "linkIds must be null or a list of link ids.");
     }

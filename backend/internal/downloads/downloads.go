@@ -95,13 +95,17 @@ type Queue struct {
 	sample   time.Duration
 	stall    time.Duration
 	stopWait time.Duration
-	// dirPattern finds the downloads directory in MEGAcmd's text.
-	dirPattern *regexp.Regexp
+	// dirPatterns finds the downloads directory (absolute or configured) in
+	// MEGAcmd's text.
+	dirPatterns []*regexp.Regexp
 
 	wake chan struct{}
 
 	// pauseMu orders pause changes so memory and the stored settings agree.
 	pauseMu sync.Mutex
+	// moveMu serializes moving finished files into target folders so concurrent
+	// workers cannot race between Lstat and Rename.
+	moveMu sync.Mutex
 
 	mu          sync.Mutex
 	running     map[int64]*runningItem // item id -> item
@@ -128,7 +132,7 @@ func New(opts Options) *Queue {
 		sample:      opts.SampleInterval,
 		stall:       opts.StallTimeout,
 		stopWait:    opts.StopTimeout,
-		dirPattern:  pathPattern(opts.Dir),
+		dirPatterns: dirPatterns(opts.Dir),
 		wake:        make(chan struct{}, 1),
 		running:     map[int64]*runningItem{},
 		concurrency: DefaultConcurrency,

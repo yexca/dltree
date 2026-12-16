@@ -311,8 +311,10 @@ function ActiveRow({ download, onCancel }: { download: DownloadSummary; onCancel
 function ActiveItems({ download }: { download: DownloadSummary }) {
   const { t } = useTranslation();
   const lng = locale();
-  const detail = useQuery(`download:${download.id}:${download.doneBytes}:${download.status}`, (signal) =>
-    api.download(download.id, signal),
+  const { counts } = download;
+  const detail = useQuery(
+    `download:${download.id}:${download.doneBytes}:${download.status}:${counts.queued}:${counts.running}:${counts.completed}:${counts.failed}:${counts.canceled}`,
+    (signal) => api.download(download.id, signal),
   );
   const items = detail.data?.items;
   if (detail.error && !items)

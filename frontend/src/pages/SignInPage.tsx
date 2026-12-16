@@ -18,22 +18,27 @@ export function SignInPage() {
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [cookieBlocked, setCookieBlocked] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setPending(true);
     setError(null);
+    setCookieBlocked(false);
     try {
       await api.signIn(password);
-      await refresh();
+      const next = await refresh();
+      if (next.authRequired && !next.authenticated) setCookieBlocked(true);
     } catch (caught) {
       setError(caught);
+    } finally {
       setPending(false);
     }
   };
 
-  const message =
-    error instanceof ApiError && error.code === "unauthorized"
+  const message = cookieBlocked
+    ? t("signIn.cookieBlocked")
+    : error instanceof ApiError && error.code === "unauthorized"
       ? t("signIn.wrongPassword")
       : error
         ? errorText(error)

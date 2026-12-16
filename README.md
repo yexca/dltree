@@ -1,16 +1,11 @@
 # DLTree
 
-DLTree imports DL tree workbooks into SQLite, lists every work in a web UI,
-manages a MEGAcmd login, and serves the read-only
-[Work Index API](docs/design/work-index-api.md) that Kikoto uses to show which
-works the list has.
+DLTree is a self-hosted web app that imports DL tree workbooks into SQLite,
+lists every work in a web UI, manages a MEGAcmd login, downloads works through
+a persistent queue, and serves the read-only
+[Work Index API](docs/design/work-index-api.md) that Kikoto reads.
 
-It is a Go and TypeScript rewrite of DLTreeDownloader-SQLite, run with Docker
-Compose instead of as a CLI.
-
-## Status
-
-v1 is in development. The design is in [docs/design](docs/design/README.md).
+The architecture and API contracts are in [docs/design](docs/design/README.md).
 
 ## Development
 

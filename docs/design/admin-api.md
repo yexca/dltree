@@ -411,8 +411,8 @@ A DownloadSummary with `items`, in `position` order:
 }
 ```
 
-`errorCode` is `link_removed`, `link_unavailable`, `mega_failed`, `stalled`,
-or `null`.
+`position` is 0-based within the download. `errorCode` is `link_removed`,
+`link_unavailable`, `mega_failed`, `stalled`, or `null`.
 
 ### `GET /api/downloads`
 

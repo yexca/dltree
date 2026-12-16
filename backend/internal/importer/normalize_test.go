@@ -69,6 +69,9 @@ func TestParseSize(t *testing.T) {
 			t.Errorf("parseSize(%q) = %d, %v; want %d", in, got, valid, want)
 		}
 	}
+	if got, valid := parseSize("0." + strings.Repeat("9", 100000) + " GB"); !valid || got != (1<<30)-1 {
+		t.Errorf("long decimal parseSize = %d, %v; want %d", got, valid, (1<<30)-1)
+	}
 	for _, in := range []string{"", "GB", "1", "1.GB", ".5 GB", "-1 GB", "1 PB", "about 1GB", "1 GB approx", "1,5 GB", "99999999999 TB"} {
 		if got, valid := parseSize(in); valid {
 			t.Errorf("parseSize(%q) = %d, want invalid", in, got)
@@ -103,6 +106,11 @@ func TestNormalizeSaleDate(t *testing.T) {
 		{"100-01-01", true, false, want{"100-01-01", true, false}},
 		{"2024/01/02", true, false, want{"2024/01/02", true, false}},
 		{"2024-01-02 03:04", true, false, want{"2024-01-02 03:04", true, false}},
+		{"2024-02-31", true, false, want{"2024-02-31", true, false}},
+		{"2024-13-01", true, false, want{"2024-13-01", true, false}},
+		{"2024-01-02 99:99:99", true, false, want{"2024-01-02 99:99:99", true, false}},
+		{"2024年99月99日", true, false, want{"2024年99月99日", true, false}},
+		{"2958465", true, true, want{"2958465", true, false}}, // past 9999-12-31 in 1904 system
 		{"0", true, false, want{"0", true, false}},
 		{"", true, false, want{"", false, true}},
 		{"null", true, false, want{"", false, true}},
@@ -183,6 +191,22 @@ func TestParseLinksErrors(t *testing.T) {
 	}
 	if p := parseLinks(`{"C":[{"FileNames":"a","MEGALinks":"b","Size":" 7 "}]}`); len(p.Links) != 1 || p.Links[0].Size != 7 || p.Links[0].Order != 0 {
 		t.Errorf("digit string size: %+v", p)
+	}
+	// Error raw values must never leak MEGA URLs or keys.
+	for _, raw := range []string{
+		`{"C":[{"FileNames":"a.zip","MEGALinks":"https://mega.example/file/AAA#SECRETKEY","Size":-1}]}`,
+		`{"C":"https://mega.example/file/AAA#SECRETKEY"}`,
+		`{"C":[{"MEGALinks":"https://mega.example/file/AAA#SECRETKEY"`,
+	} {
+		p := parseLinks(raw)
+		if len(p.Errors) == 0 {
+			t.Fatalf("expected error for %q", raw)
+		}
+		for _, e := range p.Errors {
+			if strings.Contains(e.RawValue, "SECRETKEY") || strings.Contains(e.RawValue, "mega.example") {
+				t.Errorf("raw_value leaked URL: %q", e.RawValue)
+			}
+		}
 	}
 }
 

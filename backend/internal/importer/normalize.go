@@ -105,6 +105,26 @@ func parseSize(text string) (int64, bool) {
 	if !ok || !isASCII(unit) {
 		return 0, false
 	}
+	// Trim leading zeros and cap fractional precision at 40 digits: since the
+	// largest factor is 2^40, every K/2^40 has an exact terminating decimal of
+	// at most 40 fractional digits, so truncating further digits preserves the
+	// exact floor while preventing unbounded big.Rat work.
+	intPart, fracPart, hasDot := strings.Cut(number, ".")
+	intPart = strings.TrimLeft(intPart, "0")
+	if intPart == "" {
+		intPart = "0"
+	}
+	if len(intPart) > 20 {
+		return 0, false
+	}
+	if hasDot {
+		if len(fracPart) > 40 {
+			fracPart = fracPart[:40]
+		}
+		number = intPart + "." + fracPart
+	} else {
+		number = intPart
+	}
 	r, ok := new(big.Rat).SetString(number)
 	if !ok {
 		return 0, false
@@ -140,7 +160,7 @@ func normalizeSaleDate(raw string, serialOK, date1904 bool) (sql.NullString, boo
 	s := text.String
 	if serialOK && isDecimal(s) {
 		if f, err := strconv.ParseFloat(s, 64); err == nil && f >= 1 && f <= maxDateSerial {
-			if t, err := excelize.ExcelDateToTime(f, date1904); err == nil {
+			if t, err := excelize.ExcelDateToTime(f, date1904); err == nil && t.Year() >= 1 && t.Year() <= 9999 {
 				return sql.NullString{String: t.Format(time.DateOnly), Valid: true}, true
 			}
 		}
@@ -168,7 +188,11 @@ func cjkDate(s string) (string, bool) {
 	if !ok || rest != "" || len(d) != 2 || !allDigits(d) {
 		return "", false
 	}
-	return y + "-" + m + "-" + d, true
+	out := y + "-" + m + "-" + d
+	if _, err := time.Parse(time.DateOnly, out); err != nil {
+		return "", false
+	}
+	return out, true
 }
 
 // isDecimal reports whether s is digits with an optional fraction.
@@ -192,11 +216,17 @@ func datePrefix(s string) (string, bool) {
 	if !matchDigits(s, "dddd-dd-dd") {
 		return "", false
 	}
+	if _, err := time.Parse(time.DateOnly, s[:10]); err != nil {
+		return "", false
+	}
 	if len(s) == 10 {
 		return s, true
 	}
 	rest := s[10:]
 	if len(rest) < 9 || (rest[0] != ' ' && rest[0] != 'T') || !matchDigits(rest[1:9], "dd:dd:dd") {
+		return "", false
+	}
+	if _, err := time.Parse(time.TimeOnly, rest[1:9]); err != nil {
 		return "", false
 	}
 	frac := rest[9:]

@@ -7,7 +7,7 @@ type SessionState = { status: "loading" } | { status: "error"; error: unknown } 
 type SessionContextValue = {
   session: Session;
   /** Re-reads the session, for example after signing in. */
-  refresh: () => Promise<void>;
+  refresh: () => Promise<Session>;
   signOut: () => Promise<void>;
 };
 
@@ -38,6 +38,7 @@ export function SessionProvider({
     try {
       const session = await api.session();
       setState({ status: "ready", session });
+      return session;
     } catch (error) {
       setState((current) => (current.status === "ready" ? current : { status: "error", error }));
       throw error;
@@ -52,7 +53,7 @@ export function SessionProvider({
     const onUnauthorized = () =>
       setState((current) =>
         current.status === "ready"
-          ? { status: "ready", session: { ...current.session, authenticated: false } }
+          ? { status: "ready", session: { ...current.session, authRequired: true, authenticated: false } }
           : current,
       );
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);

@@ -8,9 +8,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var (
+	rawURLRe        = regexp.MustCompile(`https?://[^\s"'<>\]}\\,]+`)
+	megaLinkFieldRe = regexp.MustCompile(`("MEGALinks"\s*:\s*)"(?:\\.|[^"\\])*"`)
+)
+
+// redactRawLinks removes URLs and MEGALinks field values from raw workbook or
+// legacy text before storing it in import_errors.raw_value.
+func redactRawLinks(s string) string {
+	s = megaLinkFieldRe.ReplaceAllString(s, `$1"[link]"`)
+	s = rawURLRe.ReplaceAllString(s, "[link]")
+	return s
+}
 
 // link is one MEGA link of a work.
 type link struct {
@@ -41,7 +55,7 @@ func parseLinks(raw string) linkParse {
 		return linkParse{Errors: []rowError{{
 			Type:     "invalid_mega_json",
 			Message:  rootErr,
-			RawValue: text.String,
+			RawValue: redactRawLinks(text.String),
 		}}}
 	}
 	return linkParse{Links: links, RootValid: true, Errors: errs}
@@ -65,6 +79,7 @@ func decodeLinkGroups(text string) (links []link, errs []rowError, rootErr strin
 		}
 		return nil, nil, "MEGA links JSON root must be an object."
 	}
+	groupOrder := map[string]int{}
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -80,19 +95,22 @@ func decodeLinkGroups(text string) (links []link, errs []rowError, rootErr strin
 			errs = append(errs, rowError{
 				Type:     "invalid_mega_group",
 				Message:  fmt.Sprintf("MEGA link group %q must be an array.", group),
-				RawValue: string(value),
+				RawValue: redactRawLinks(string(value)),
 			})
 			continue
 		}
-		for order, item := range items {
+		base := groupOrder[group]
+		for offset, item := range items {
+			order := base + offset
 			l, msg := parseLinkItem(item)
 			if msg != "" {
-				errs = append(errs, rowError{Type: "invalid_mega_link_item", Message: msg, RawValue: string(item)})
+				errs = append(errs, rowError{Type: "invalid_mega_link_item", Message: msg, RawValue: redactRawLinks(string(item))})
 				continue
 			}
 			l.Group, l.Order = group, order
 			links = append(links, l)
 		}
+		groupOrder[group] = base + len(items)
 	}
 	if _, err := dec.Token(); err != nil { // closing '}'
 		return nil, nil, notJSON
