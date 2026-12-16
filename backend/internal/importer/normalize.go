@@ -22,8 +22,8 @@ func normalizeText(s string) sql.NullString {
 }
 
 // splitVoiceActors splits raw voice actor text on runs of two or more
-// whitespace characters, then on 、，and ",". Parts are trimmed; empty parts
-// and later duplicates are dropped.
+// whitespace characters, then on 、，and ",", then on slashes (splitSlashes).
+// Parts are trimmed; empty parts and later duplicates are dropped.
 func splitVoiceActors(raw sql.NullString) []string {
 	if !raw.Valid {
 		return nil
@@ -35,14 +35,69 @@ func splitVoiceActors(raw sql.NullString) []string {
 			return r == '、' || r == '，' || r == ','
 		}) {
 			name := normalizeText(part)
-			if !name.Valid || seen[name.String] {
+			if !name.Valid {
 				continue
 			}
-			seen[name.String] = true
-			names = append(names, name.String)
+			for _, person := range splitSlashes(name.String) {
+				if !seen[person] {
+					seen[person] = true
+					names = append(names, person)
+				}
+			}
 		}
 	}
 	return names
+}
+
+func isSlash(r rune) bool { return r == '/' || r == '／' }
+
+// splitSlashes returns the people a name such as "A／B" joins. The name comes
+// back whole when it may not be a list: a known single credit, or a part
+// without a letter (a date), with a "cv:" label (character and performer), or
+// with an unmatched bracket. Slashes with nothing between them name nobody.
+func splitSlashes(name string) []string {
+	if !strings.ContainsFunc(name, isSlash) {
+		return []string{name}
+	}
+	var parts []string
+	for _, p := range strings.FieldsFunc(name, isSlash) {
+		if part := normalizeText(p); part.Valid {
+			parts = append(parts, part.String)
+		}
+	}
+	if len(parts) < 2 {
+		return parts
+	}
+	if isSlashCredit(parts) {
+		return []string{name}
+	}
+	for _, p := range parts {
+		if !strings.ContainsFunc(p, unicode.IsLetter) || isCVLabeled(p) || !bracketsMatch(p) {
+			return []string{name}
+		}
+	}
+	return parts
+}
+
+func isCVLabeled(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(lower, "cv:") || strings.HasPrefix(lower, "cv：") || strings.HasPrefix(lower, "cv.")
+}
+
+func bracketsMatch(s string) bool {
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(', '（', '[', '【':
+			depth++
+		case ')', '）', ']', '】':
+			depth--
+		}
+		if depth < 0 {
+			return false
+		}
+	}
+	return depth == 0
 }
 
 // splitOnWhitespaceRuns splits s on every run of two or more whitespace

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/yexca/dltree/backend/internal/httpx"
 )
@@ -20,15 +21,33 @@ const (
 	pageEnvelopeBytes = 96
 )
 
-// entry is one listed code or tombstone on the wire.
+// optionalFields names the optional entry fields this server sends, in the
+// order /health reports them in fields.
+var optionalFields = []string{"voiceActors", "saleDate", "workType", "listedRevision"}
+
+// entry is one listed code or tombstone on the wire. A tombstone sends null
+// for every nullable field and [] for voiceActors; listedRevision stays.
 type entry struct {
-	Code            string  `json:"code"`
-	Title           *string `json:"title"`
-	Circle          *string `json:"circle"`
-	SizeBytes       *int64  `json:"sizeBytes"`
-	ChangedRevision int64   `json:"changedRevision"`
-	Deleted         bool    `json:"deleted"`
+	Code            string   `json:"code"`
+	Title           *string  `json:"title"`
+	Circle          *string  `json:"circle"`
+	SizeBytes       *int64   `json:"sizeBytes"`
+	VoiceActors     []string `json:"voiceActors"`
+	SaleDate        *string  `json:"saleDate"`
+	WorkType        *string  `json:"workType"`
+	ListedRevision  int64    `json:"listedRevision"`
+	ChangedRevision int64    `json:"changedRevision"`
+	Deleted         bool     `json:"deleted"`
 }
+
+// entryColumns is the select list scanEntry reads, over a works row aliased
+// w. The voice actor names come from one aggregate in position order, so a
+// page needs no second query; an empty set aggregates to [].
+const entryColumns = `w.code, w.title, w.circle, w.size_bytes, w.changed_revision, w.is_deleted,
+	w.sale_date, w.work_type, w.first_import_id,
+	(SELECT json_group_array(v.name ORDER BY a.position)
+		FROM work_voice_actors a JOIN voice_actors v ON v.id = a.voice_actor_id
+		WHERE a.work_id = w.id)`
 
 type pageBody struct {
 	Revision   int64   `json:"revision"`
@@ -125,7 +144,11 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) error {
 		return httpx.NewError(http.StatusConflict, "revision_changed", "the list changed during paging; start again")
 	}
 
-	sqlText := `SELECT code, title, circle, size_bytes, changed_revision, is_deleted FROM works WHERE `
+	// The inner select picks the page; the voice actor aggregate runs only for
+	// the rows it keeps.
+	sqlText := `SELECT ` + entryColumns + ` FROM (
+		SELECT id, code, title, circle, size_bytes, changed_revision, is_deleted, sale_date, work_type, first_import_id
+		FROM works WHERE `
 	var args []any
 	if since < 0 {
 		sqlText += `is_deleted = 0`
@@ -137,7 +160,7 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) error {
 		sqlText += ` AND code > ?`
 		args = append(args, after)
 	}
-	sqlText += ` ORDER BY code LIMIT ?`
+	sqlText += ` ORDER BY code LIMIT ?) w ORDER BY w.code`
 	args = append(args, limit+1)
 
 	rows, err := tx.QueryContext(ctx, sqlText, args...)
@@ -187,12 +210,17 @@ func scanEntry(rows *sql.Rows) (entry, error) {
 		title   sql.NullString
 		circle  sql.NullString
 		size    sql.NullInt64
+		date    sql.NullString
+		kind    sql.NullString
+		actors  sql.NullString
 		deleted int
 	)
-	if err := rows.Scan(&e.Code, &title, &circle, &size, &e.ChangedRevision, &deleted); err != nil {
+	if err := rows.Scan(&e.Code, &title, &circle, &size, &e.ChangedRevision, &deleted,
+		&date, &kind, &e.ListedRevision, &actors); err != nil {
 		return entry{}, err
 	}
 	e.Deleted = deleted != 0
+	e.VoiceActors = []string{}
 	if e.Deleted {
 		// A tombstone carries no display fields.
 		return e, nil
@@ -206,5 +234,27 @@ func scanEntry(rows *sql.Rows) (entry, error) {
 	if size.Valid {
 		e.SizeBytes = &size.Int64
 	}
+	if date.Valid && validSaleDate(date.String) {
+		e.SaleDate = &date.String
+	}
+	if kind.Valid {
+		e.WorkType = &kind.String
+	}
+	if actors.Valid {
+		if err := json.Unmarshal([]byte(actors.String), &e.VoiceActors); err != nil {
+			return entry{}, err
+		}
+	}
 	return e, nil
+}
+
+// validSaleDate reports whether s is a real calendar date written
+// YYYY-MM-DD. works.sale_date also holds unparsed workbook text, which the
+// API never sends.
+func validSaleDate(s string) bool {
+	if len(s) != len("2006-01-02") {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
 }

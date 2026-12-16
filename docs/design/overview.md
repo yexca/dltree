@@ -132,6 +132,10 @@ Every setting is an environment variable. The defaults suit the container.
 | `DLTREE_SESSION_COOKIE_SECURE` | `false` | Mark the admin session cookie `Secure` (behind HTTPS). |
 | `DLTREE_DB_READ_CONNECTIONS` | `4` | Size of the read pool. |
 
+`$DLTREE_CONFIG_DIR/voice-actor-credits.txt`, when present, lists the voice
+actor credits that hold a slash but name one performer; see
+[Voice actor credits file](data-model.md#voice-actor-credits-file).
+
 For local development, `make dev-backend` sets `DLTREE_HTTP_ADDR=127.0.0.1:7648`
 and points the directories (downloads included) under `./.dev/`.
 

@@ -28,6 +28,12 @@ type Config struct {
 // UploadsDir is where uploads wait while they import.
 func (c Config) UploadsDir() string { return filepath.Join(c.CacheDir, "uploads") }
 
+// VoiceActorCreditsPath is the optional list of voice actor credits that hold
+// a slash but name one performer.
+func (c Config) VoiceActorCreditsPath() string {
+	return filepath.Join(c.ConfigDir, "voice-actor-credits.txt")
+}
+
 // AuthRequired reports whether the admin UI needs a sign-in.
 func (c Config) AuthRequired() bool { return c.AdminPassword != "" }
 

@@ -187,7 +187,10 @@ services:
    `DLTREE_DOWNLOADS_DIR`; a failure only makes downloads
    [unavailable](downloads.md#unavailable).
 2. Open the database and apply pending migrations.
-3. Mark `running` imports `failed` with `interrupted`.
+3. Mark `running` imports `failed` with `interrupted`, read the
+   [voice actor credits file](data-model.md#voice-actor-credits-file), then
+   bring stored [voice actors](data-model.md#voice-actors) in line with the
+   split rule.
 4. Delete expired admin sessions.
 5. Prepare downloads as in [Restart](downloads.md#restart): running items back
    to `queued`, empty `.dltree-partial/`, cancel MEGAcmd's download transfers

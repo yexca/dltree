@@ -65,6 +65,14 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	defer db.Close()
+	if _, err := importer.LoadVoiceActorCredits(cfg.VoiceActorCreditsPath()); err != nil {
+		fmt.Fprintf(stderr, "dltree import: %v\n", err)
+		return 1
+	}
+	if _, err := importer.ResplitVoiceActors(ctx, db); err != nil {
+		fmt.Fprintf(stderr, "dltree import: %v\n", err)
+		return 1
+	}
 
 	opts := importer.Options{
 		SourceName:        filepath.Base(file),

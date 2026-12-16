@@ -14,17 +14,20 @@ DLTree implements it and what Kikoto's client is known to do
 ## Scope
 
 In scope: report which codes the server lists, with a title, circle, and size
-for display; let a client mirror that list and keep it current incrementally;
-answer a batch of codes directly.
+for display and a few optional fields for discovery (voice actors, sale date,
+work type, the revision a code was first listed at); let a client mirror that
+list and keep it current incrementally; answer a batch of codes directly.
 
 Out of scope, on purpose: files, download links, archive parts, or any way to
-obtain content; metadata beyond the display fields; writes of any kind.
+obtain content; tags and other metadata beyond the fields above; writes of any
+kind.
 
 ## Terms
 
 | Term | Meaning |
 | --- | --- |
-| Entry | One code the server lists, with its display fields. |
+| Entry | One code the server lists, with its display and optional fields. |
+| Optional field | An entry field a server may or may not send. `/health` names the ones it sends in `fields`. |
 | Revision | A positive integer that grows every time the list changes. Never reused, never decreases. DLTree: the id of the last import that changed an entry ([Index Revision](data-model.md#index-revision)). |
 | Snapshot | Every active entry at one revision. |
 | Change | An entry whose `changedRevision` is above a given revision, tombstones included. |
@@ -77,7 +80,8 @@ unknown path without a valid token is `401`, not `404`.
   "revision": 42,
   "entryCount": 12345,
   "updatedAt": "2026-01-01T00:00:00Z",
-  "serverName": "DLTree"
+  "serverName": "DLTree",
+  "fields": ["voiceActors", "saleDate", "workType", "listedRevision"]
 }
 ```
 
@@ -89,6 +93,12 @@ unknown path without a valid token is `401`, not `404`.
 | `entryCount` | integer | Active entries at `revision`. |
 | `updatedAt` | string or null | When `revision` was reached. |
 | `serverName` | string or null | Display name suggestion. DLTree sends `DLTree`. |
+| `fields` | array of strings | The optional entry fields this server sends: any of `voiceActors`, `saleDate`, `workType`, `listedRevision`. DLTree sends all four. |
+
+A client reads `fields` to learn which optional fields to expect. Names a
+client does not know are ignored; a field the server does not list is treated
+as absent on every entry. A server that sends none, or an older one that omits
+`fields`, is still valid v1.
 
 ## `GET /work-index/v1/entries`
 
@@ -107,6 +117,10 @@ unknown path without a valid token is `401`, not `404`.
       "title": "Example title",
       "circle": "Example circle",
       "sizeBytes": 123456789,
+      "voiceActors": ["Example voice A", "Example voice B"],
+      "saleDate": "2024-01-02",
+      "workType": "音声·ASMR",
+      "listedRevision": 12,
       "changedRevision": 40,
       "deleted": false
     },
@@ -115,6 +129,10 @@ unknown path without a valid token is `401`, not `404`.
       "title": null,
       "circle": null,
       "sizeBytes": null,
+      "voiceActors": [],
+      "saleDate": null,
+      "workType": null,
+      "listedRevision": 30,
       "changedRevision": 42,
       "deleted": true
     }
@@ -122,6 +140,25 @@ unknown path without a valid token is `401`, not `404`.
   "nextCursor": null
 }
 ```
+
+Entry fields:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `code` | string | As stored. |
+| `title`, `circle` | string or null | |
+| `sizeBytes` | integer or null | |
+| `voiceActors` | array of strings | One person per entry, in source order, without blanks or repeats. `[]` when the work has none. Names the source joins with a slash are separate entries; a credit that may not be two people stays whole ([Voice Actors](data-model.md#voice-actors)). Optional field. |
+| `saleDate` | string or null | `YYYY-MM-DD`. `null` when the server has no date, or only text that is not a calendar date. Optional field. |
+| `workType` | string or null | The work's category, one value per category ([Work Types](#work-types)). Optional field. |
+| `listedRevision` | integer | The revision at which the code was first listed. Never changes, and never above `changedRevision`. Optional field. |
+| `changedRevision` | integer | The revision of the last change, tombstone included. |
+| `deleted` | boolean | |
+
+The optional fields are sent on every entry, in `/entries` and `/lookup`, when
+`/health` lists them in `fields`. A change to `voiceActors`, `saleDate`, or
+`workType` raises `changedRevision`, like a change to `title`, `circle`, or
+`sizeBytes`, so an incremental sync receives it.
 
 Rules:
 
@@ -133,7 +170,9 @@ Rules:
   prunes tombstones, so only `since > revision` produces it.
 - `since` equal to the current revision returns no entries and
   `nextCursor: null`.
-- A tombstone's `title`, `circle`, and `sizeBytes` are `null`.
+- A tombstone's `title`, `circle`, `sizeBytes`, `saleDate`, and `workType` are
+  `null`, and its `voiceActors` is `[]`. Its `listedRevision` is still the
+  revision the code was first listed at.
 - A page may hold fewer than `limit` entries without being the last; only
   `nextCursor: null` ends a listing.
 
@@ -148,12 +187,31 @@ DLTree implementation:
 - Snapshot: `WHERE is_deleted = 0 AND code > :after ORDER BY code LIMIT :limit + 1`.
   Changes: `WHERE changed_revision > :since AND code > :after ORDER BY code LIMIT :limit + 1`.
   The extra row decides whether `nextCursor` is set.
+- `voiceActors` is `work_voice_actors` joined to `voice_actors`, ordered by
+  `position`, aggregated for the rows of the page only. `saleDate` is
+  `works.sale_date` when it is a real `YYYY-MM-DD` date; any other stored text
+  (`2024/01/02`, `2024-02-30`) is sent as `null`. `workType` is
+  `works.work_type`, and `listedRevision` is `works.first_import_id`.
 - Stop a page early when its body would pass 4 MiB, so no response nears the
-  8 MiB a client may refuse. A page always holds at least one entry, so a
-  single entry above 4 MiB is sent alone.
+  8 MiB a client may refuse. The size of an entry is its encoded JSON, optional
+  fields included. A page always holds at least one entry, so a single entry
+  above 4 MiB is sent alone.
 - `limit` and `since` are base-10 integers; `since` below `0`, or a value that
   does not parse, is `400 invalid_request`. An empty parameter counts as
   absent.
+
+### Work Types
+
+DLTree sends one value for each category, however the source spelled it:
+
+`音声·ASMR`, `视频`, `角色扮演`, `模拟`, `冒险`, `动作`, `射击`, `益智`,
+`打字`, `桌游`, `电子小说`, `其他游戏`, `CG·插画`, `漫画`, `有声漫画`,
+`小说`, `音乐`, `声音素材`, `图片素材`, `工具／装饰`, `其他`.
+
+The set is open: a spelling DLTree cannot place is sent as the source wrote it,
+so a client treats `workType` as a string and shows values it does not know.
+The meaning of each value and the spellings behind it are in
+[Work Types](data-model.md#work-types).
 
 ## `POST /work-index/v1/lookup`
 
@@ -176,6 +234,10 @@ without case, are answered once, under the spelling first sent.
       "title": "Example title",
       "circle": "Example circle",
       "sizeBytes": 123456789,
+      "voiceActors": ["Example voice A", "Example voice B"],
+      "saleDate": "2024-01-02",
+      "workType": "音声·ASMR",
+      "listedRevision": 12,
       "changedRevision": 40,
       "deleted": false
     }
@@ -218,6 +280,7 @@ Every non-2xx response, except `304`, has this body:
 | Request body (`lookup`) | 64 KiB |
 | Response body | DLTree keeps pages under 4 MiB; a client may refuse above 8 MiB |
 | `title`, `circle` | A client may truncate above 512 characters |
+| `voiceActors` | No limit in the contract; the page size bound above applies |
 
 ## Kikoto Client
 
@@ -239,6 +302,12 @@ here.
   `error.code`, never `message`.
 - Entries: codes kept as stored, then normalized on Kikoto's side; `title` and
   `circle` clipped to 512 characters; a negative `sizeBytes` ignored.
+- Optional fields: the client reads `fields` from `/health` and uses an
+  optional field only when it is listed. When `fields` names a field the
+  client did not see at its last sync, it takes a snapshot instead of an
+  incremental read, so entries that did not change still gain the field and
+  DLTree does not raise any revision for it. A missing or `null` `voiceActors`
+  counts as no names, and a `saleDate` that is not `YYYY-MM-DD` as no date.
 - Lookup: sends 1 to 200 codes.
 
 Kikoto's client tests run it against a fake server that covers paging, `409`,

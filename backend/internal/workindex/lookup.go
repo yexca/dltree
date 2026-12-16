@@ -73,9 +73,9 @@ func (h *handler) lookup(w http.ResponseWriter, r *http.Request) error {
 	// A removed work is missing. When several stored codes match without
 	// case, the active one with the highest changed_revision wins.
 	stmt, err := tx.PrepareContext(ctx, `
-		SELECT code, title, circle, size_bytes, changed_revision, is_deleted FROM works
-		WHERE code = ? COLLATE NOCASE AND is_deleted = 0
-		ORDER BY changed_revision DESC, code LIMIT 1`)
+		SELECT `+entryColumns+` FROM works w
+		WHERE w.code = ? COLLATE NOCASE AND w.is_deleted = 0
+		ORDER BY w.changed_revision DESC, w.code LIMIT 1`)
 	if err != nil {
 		return err
 	}
