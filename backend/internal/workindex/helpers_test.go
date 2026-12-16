@@ -58,9 +58,15 @@ type work struct {
 	size    any // int64 or nil
 	changed int64
 	deleted bool
+
+	actors   []string // voice actor names in position order
+	saleDate any      // stored text or nil
+	workType any
+	listed   int64 // first_import_id; 0 means import 1
 }
 
-// addWork inserts a work; its imports must exist (import 1 and changed).
+// addWork inserts a work; its imports must exist (the listed one, import 1
+// by default, and changed).
 func (f *fixture) addWork(w work) {
 	f.t.Helper()
 	deleted := 0
@@ -68,10 +74,24 @@ func (f *fixture) addWork(w work) {
 	if w.deleted {
 		deleted, deletedAt = 1, "2026-01-01T00:00:00Z"
 	}
-	f.exec(`INSERT INTO works (code, title, circle, size_bytes, is_deleted, deleted_at,
+	listed := w.listed
+	if listed == 0 {
+		listed = 1
+	}
+	res, err := f.db.Write.Exec(`INSERT INTO works (code, title, circle, size_bytes, sale_date, work_type, is_deleted, deleted_at,
 			first_import_id, last_import_id, changed_revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		w.code, w.title, w.circle, w.size, deleted, deletedAt, w.changed, w.changed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		w.code, w.title, w.circle, w.size, w.saleDate, w.workType, deleted, deletedAt, listed, w.changed, w.changed)
+	if err != nil {
+		f.t.Fatalf("add work %s: %v", w.code, err)
+	}
+	id, _ := res.LastInsertId()
+	for pos, name := range w.actors {
+		// Names are shared between works, as in the importer.
+		f.exec(`INSERT OR IGNORE INTO voice_actors (name) VALUES (?)`, name)
+		f.exec(`INSERT INTO work_voice_actors (work_id, voice_actor_id, position)
+			VALUES (?, (SELECT id FROM voice_actors WHERE name = ?), ?)`, id, name, pos)
+	}
 }
 
 // addToken stores a UI token and returns its id.

@@ -36,7 +36,7 @@ func TestHealthReportsRevisionCountAndTime(t *testing.T) {
 	if r.status != http.StatusOK || !strings.HasPrefix(r.header.Get("Content-Type"), "application/json") {
 		t.Fatalf("empty health: %d %v %s", r.status, r.header, r.body)
 	}
-	if got := strings.TrimSpace(string(r.body)); got != `{"api":"work-index","version":1,"revision":0,"entryCount":0,"updatedAt":null,"serverName":"DLTree"}` {
+	if got := strings.TrimSpace(string(r.body)); got != `{"api":"work-index","version":1,"revision":0,"entryCount":0,"updatedAt":null,"serverName":"DLTree","fields":["voiceActors","saleDate","workType","listedRevision"]}` {
 		t.Fatalf("empty health body = %s", got)
 	}
 
@@ -102,7 +102,7 @@ func TestChangesIncludeTombstonesWithNullFields(t *testing.T) {
 		t.Fatalf("tombstone = %+v", tomb)
 	}
 	raw := string(f.get(entriesURL(ptr(int64(1)), "", 0)).body)
-	if !strings.Contains(raw, `{"code":"RJ01000009","title":null,"circle":null,"sizeBytes":null,"changedRevision":2,"deleted":true}`) {
+	if !strings.Contains(raw, `{"code":"RJ01000009","title":null,"circle":null,"sizeBytes":null,"voiceActors":[],"saleDate":null,"workType":null,"listedRevision":1,"changedRevision":2,"deleted":true}`) {
 		t.Fatalf("tombstone on the wire: %s", raw)
 	}
 
@@ -540,5 +540,142 @@ func TestCursorRoundTrip(t *testing.T) {
 		if _, _, _, ok := decodeCursor(bad); ok {
 			t.Fatalf("cursor %q decoded", bad)
 		}
+	}
+}
+
+// seedOptionalFields adds works that exercise each optional field at
+// revision 4: import 3 listed the first, import 4 the others.
+func seedOptionalFields(f *fixture) {
+	f.addImport(1, "2026-01-01T00:00:00Z")
+	f.addImport(2, "2026-01-02T00:00:00Z")
+	f.addImport(3, "2026-01-03T00:00:00Z")
+	f.addImport(4, "2026-01-04T00:00:00Z")
+	// Names out of alphabetical order, and shared with the next work.
+	f.addWork(work{code: "RJ01000001", title: "First", circle: "Example circle", size: int64(100), changed: 4,
+		actors: []string{"Example voice B", "Example voice A", "Example voice C"}, saleDate: "2024-01-02", workType: "Voice", listed: 3})
+	f.addWork(work{code: "RJ01000002", title: "Second", changed: 4, actors: []string{"Example voice A"}, listed: 4})
+	// Stored sale_date text that is not a date is never sent.
+	f.addWork(work{code: "RJ01000003", title: "Third", changed: 4, saleDate: "2024/01/02", workType: "Other", listed: 4})
+	f.addWork(work{code: "RJ01000004", title: "Fourth", changed: 4, saleDate: "2024-02-30", listed: 4})
+	f.addWork(work{code: "RJ01000005", title: "Fifth", changed: 4, saleDate: "2024-1-02", listed: 4})
+	f.addWork(work{code: "RJ01000006", title: "Sixth", changed: 4, saleDate: "2024-01-02 10:00:00", listed: 4})
+	// A tombstone keeps nothing but the types and its listing revision.
+	f.addWork(work{code: "RJ01000009", title: "Gone", changed: 4, deleted: true,
+		actors: []string{"Example voice A"}, saleDate: "2024-01-02", workType: "Voice", listed: 2})
+}
+
+func TestEntriesCarryTheOptionalFields(t *testing.T) {
+	f := newFixture(t, Options{})
+	seedOptionalFields(f)
+
+	_, all, _ := f.listAll(nil, 1000)
+	if codes(all) != "RJ01000001,RJ01000002,RJ01000003,RJ01000004,RJ01000005,RJ01000006" {
+		t.Fatalf("snapshot = %s", codes(all))
+	}
+	byCode := map[string]entry{}
+	for _, e := range all {
+		byCode[e.Code] = e
+	}
+
+	first := byCode["RJ01000001"]
+	if strings.Join(first.VoiceActors, "|") != "Example voice B|Example voice A|Example voice C" {
+		t.Fatalf("voice actors are not in position order: %v", first.VoiceActors)
+	}
+	if first.SaleDate == nil || *first.SaleDate != "2024-01-02" || first.WorkType == nil || *first.WorkType != "Voice" || first.ListedRevision != 3 {
+		t.Fatalf("first = %+v", first)
+	}
+	if got := byCode["RJ01000002"]; strings.Join(got.VoiceActors, "|") != "Example voice A" || got.SaleDate != nil || got.WorkType != nil || got.ListedRevision != 4 {
+		t.Fatalf("shared actor, nothing else = %+v", got)
+	}
+	if got := byCode["RJ01000003"]; len(got.VoiceActors) != 0 || got.SaleDate != nil || got.WorkType == nil || *got.WorkType != "Other" {
+		t.Fatalf("unparsed sale date = %+v", got)
+	}
+	for _, code := range []string{"RJ01000004", "RJ01000005", "RJ01000006"} {
+		if byCode[code].SaleDate != nil {
+			t.Fatalf("%s sale date sent as %q", code, *byCode[code].SaleDate)
+		}
+	}
+
+	// On the wire: [] and null, never absent.
+	raw := string(f.get(entriesURL(nil, "", 0)).body)
+	for _, want := range []string{
+		`{"code":"RJ01000001","title":"First","circle":"Example circle","sizeBytes":100,"voiceActors":["Example voice B","Example voice A","Example voice C"],"saleDate":"2024-01-02","workType":"Voice","listedRevision":3,"changedRevision":4,"deleted":false}`,
+		`{"code":"RJ01000003","title":"Third","circle":null,"sizeBytes":null,"voiceActors":[],"saleDate":null,"workType":"Other","listedRevision":4,"changedRevision":4,"deleted":false}`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("entries body lacks %s\nbody: %s", want, raw)
+		}
+	}
+
+	// A tombstone: [] and null for the fields, the listing revision kept.
+	_, changes, _ := f.listAll(ptr(int64(3)), 1000)
+	var tomb entry
+	for _, e := range changes {
+		if e.Deleted {
+			tomb = e
+		}
+	}
+	if tomb.Code != "RJ01000009" || tomb.VoiceActors == nil || len(tomb.VoiceActors) != 0 || tomb.SaleDate != nil || tomb.WorkType != nil || tomb.ListedRevision != 2 {
+		t.Fatalf("tombstone = %+v", tomb)
+	}
+}
+
+func TestLookupCarriesTheOptionalFields(t *testing.T) {
+	f := newFixture(t, Options{})
+	seedOptionalFields(f)
+
+	r := f.do(http.MethodPost, "/work-index/v1/lookup", "", map[string]any{"codes": []string{"rj01000001", "RJ01000003", "RJ01000009"}})
+	if r.status != http.StatusOK {
+		t.Fatalf("lookup: %d %s", r.status, r.body)
+	}
+	for _, want := range []string{
+		`{"code":"RJ01000001","title":"First","circle":"Example circle","sizeBytes":100,"voiceActors":["Example voice B","Example voice A","Example voice C"],"saleDate":"2024-01-02","workType":"Voice","listedRevision":3,"changedRevision":4,"deleted":false}`,
+		`{"code":"RJ01000003","title":"Third","circle":null,"sizeBytes":null,"voiceActors":[],"saleDate":null,"workType":"Other","listedRevision":4,"changedRevision":4,"deleted":false}`,
+	} {
+		if !strings.Contains(string(r.body), want) {
+			t.Fatalf("lookup body lacks %s\nbody: %s", want, r.body)
+		}
+	}
+	if got := decode[lookupBody](t, r); strings.Join(got.Missing, ",") != "RJ01000009" {
+		t.Fatalf("missing = %v", got.Missing)
+	}
+}
+
+func TestHealthListsTheOptionalFields(t *testing.T) {
+	f := newFixture(t, Options{})
+	got := decode[healthBody](t, f.get("/work-index/v1/health"))
+	if strings.Join(got.Fields, ",") != "voiceActors,saleDate,workType,listedRevision" || got.Version != 1 {
+		t.Fatalf("health = %+v", got)
+	}
+}
+
+func TestPageSizeCountsTheOptionalFields(t *testing.T) {
+	f := newFixture(t, Options{})
+	f.addImport(1, "2026-01-01T00:00:00Z")
+	// Short titles; the bulk is a long voice actor list, which the page
+	// estimate must count.
+	var actors []string
+	for i := range 40 {
+		actors = append(actors, fmt.Sprintf("Example voice %03d %s", i, strings.Repeat("x", 2500)))
+	}
+	const n = 60 // about 6 MiB in all
+	for i := range n {
+		f.addWork(work{code: fmt.Sprintf("RJ%08d", i), title: "Example title", changed: 1, actors: actors})
+	}
+
+	r := f.get(entriesURL(nil, "", 1000))
+	page := decode[pageBody](t, r)
+	if len(r.body) > maxPageBytes {
+		t.Fatalf("page body %d bytes, above %d", len(r.body), maxPageBytes)
+	}
+	if len(page.Entries) == 0 || len(page.Entries) >= n || page.NextCursor == nil {
+		t.Fatalf("page held %d of %d entries, cursor %v", len(page.Entries), n, page.NextCursor)
+	}
+	if len(page.Entries[0].VoiceActors) != 40 {
+		t.Fatalf("voice actors = %d", len(page.Entries[0].VoiceActors))
+	}
+	_, all, pages := f.listAll(nil, 1000)
+	if pages < 2 || len(all) != n {
+		t.Fatalf("listing: %d pages, %d entries", pages, len(all))
 	}
 }

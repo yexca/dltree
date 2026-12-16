@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/yexca/dltree/backend/internal/store"
 )
@@ -31,6 +32,7 @@ type syncer struct {
 	works  map[string]*storedWork
 	seen   map[string]int // code -> first row in this source
 	actors map[string]int64
+	types  map[string]string // work type alias -> canonical spelling
 
 	insertWork, updateWork, touchWork   *sql.Stmt
 	insertError                         *sql.Stmt
@@ -138,12 +140,12 @@ func (s *syncer) prepare() error {
 		query string
 	}{
 		{&s.insertWork, `INSERT INTO works(code, title, circle, voice_actors_raw, tags_raw, sale_date,
-			work_type, note, archive_size_raw, archive_size_bytes, mp3_size_raw, mp3_size_bytes,
+			work_type, work_type_raw, note, archive_size_raw, archive_size_bytes, mp3_size_raw, mp3_size_bytes,
 			link_count, link_bytes, size_bytes, source_row, first_import_id, last_import_id,
 			changed_revision, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`},
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`},
 		{&s.updateWork, `UPDATE works SET title = ?, circle = ?, voice_actors_raw = ?, tags_raw = ?,
-			sale_date = ?, work_type = ?, note = ?, archive_size_raw = ?, archive_size_bytes = ?,
+			sale_date = ?, work_type = ?, work_type_raw = ?, note = ?, archive_size_raw = ?, archive_size_bytes = ?,
 			mp3_size_raw = ?, mp3_size_bytes = ?, link_count = ?, link_bytes = ?, size_bytes = ?,
 			source_row = ?, last_import_id = ?, is_deleted = 0, deleted_at = NULL,
 			changed_revision = CASE WHEN ? THEN ? ELSE changed_revision END, updated_at = ?
@@ -190,7 +192,7 @@ func (s *syncer) closeStmts() {
 // load reads every work, its active link set hash, and the voice actor names.
 func (s *syncer) load() error {
 	rows, err := s.tx.QueryContext(s.ctx, `
-		SELECT id, code, title, circle, voice_actors_raw, tags_raw, sale_date, work_type, note,
+		SELECT id, code, title, circle, voice_actors_raw, tags_raw, sale_date, work_type, work_type_raw, note,
 		       archive_size_raw, archive_size_bytes, mp3_size_raw, mp3_size_bytes,
 		       link_count, link_bytes, size_bytes, is_deleted
 		FROM works`)
@@ -204,7 +206,7 @@ func (s *syncer) load() error {
 		var code string
 		f := &w.fields
 		if err := rows.Scan(&w.id, &code, &f.Title, &f.Circle, &f.VoiceActorsRaw, &f.TagsRaw,
-			&f.SaleDate, &f.WorkType, &f.Note, &f.ArchiveSizeRaw, &f.ArchiveSizeBytes,
+			&f.SaleDate, &f.WorkType, &f.WorkTypeRaw, &f.Note, &f.ArchiveSizeRaw, &f.ArchiveSizeBytes,
 			&f.MP3SizeRaw, &f.MP3SizeBytes, &w.linkCount, &w.linkBytes, &w.sizeBytes, &w.deleted); err != nil {
 			rows.Close()
 			return fmt.Errorf("load works: %w", err)
@@ -233,6 +235,23 @@ func (s *syncer) load() error {
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("load link sets: %w", err)
+	}
+
+	rows, err = s.tx.QueryContext(s.ctx, `SELECT alias, canonical FROM work_type_aliases`)
+	if err != nil {
+		return fmt.Errorf("load work types: %w", err)
+	}
+	s.types = map[string]string{}
+	for rows.Next() {
+		var alias, canonical string
+		if err := rows.Scan(&alias, &canonical); err != nil {
+			rows.Close()
+			return fmt.Errorf("load work types: %w", err)
+		}
+		s.types[alias] = canonical
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("load work types: %w", err)
 	}
 
 	rows, err = s.tx.QueryContext(s.ctx, `SELECT id, name FROM voice_actors`)
@@ -288,6 +307,10 @@ func (s *syncer) applyRow(row sourceRow) error {
 		})
 	}
 	s.seen[code] = row.Row
+	row.Fields.WorkTypeRaw = row.Fields.WorkType
+	if canonical, ok := s.types[row.Fields.WorkType.String]; ok {
+		row.Fields.WorkType.String = canonical
+	}
 	for _, e := range row.Errors {
 		if err := s.recordError(e); err != nil {
 			return err
@@ -308,7 +331,7 @@ func (s *syncer) insertRow(code string, row sourceRow) error {
 	f := row.Fields
 	size := displaySize(f.ArchiveSizeBytes, f.MP3SizeBytes, sum)
 	res, err := s.insertWork.ExecContext(s.ctx, code, f.Title, f.Circle, f.VoiceActorsRaw, f.TagsRaw,
-		f.SaleDate, f.WorkType, f.Note, f.ArchiveSizeRaw, f.ArchiveSizeBytes, f.MP3SizeRaw, f.MP3SizeBytes,
+		f.SaleDate, f.WorkType, f.WorkTypeRaw, f.Note, f.ArchiveSizeRaw, f.ArchiveSizeBytes, f.MP3SizeRaw, f.MP3SizeBytes,
 		count, sum, size, row.SourceRow, s.id, s.id, s.id, s.now, s.now)
 	if err != nil {
 		return fmt.Errorf("insert work: %w", err)
@@ -358,12 +381,15 @@ func (s *syncer) updateRow(w *storedWork, row sourceRow) error {
 	}
 	size := displaySize(f.ArchiveSizeBytes, f.MP3SizeBytes, sum)
 	fieldsChanged := f != w.fields || count != w.linkCount || sum != w.linkBytes || size != w.sizeBytes
-	indexChanged := w.deleted || f.Title != w.fields.Title || f.Circle != w.fields.Circle || size != w.sizeBytes
+	// The index-visible fields: what the Work Index API serves, bar
+	// listedRevision, which never changes.
+	indexChanged := w.deleted || f.Title != w.fields.Title || f.Circle != w.fields.Circle || size != w.sizeBytes ||
+		actorsChanged(w.fields.VoiceActorsRaw, f.VoiceActorsRaw) || f.SaleDate != w.fields.SaleDate || f.WorkType != w.fields.WorkType
 
 	switch {
 	case w.deleted || fieldsChanged || linksChanged:
 		if _, err := s.updateWork.ExecContext(s.ctx, f.Title, f.Circle, f.VoiceActorsRaw, f.TagsRaw,
-			f.SaleDate, f.WorkType, f.Note, f.ArchiveSizeRaw, f.ArchiveSizeBytes, f.MP3SizeRaw, f.MP3SizeBytes,
+			f.SaleDate, f.WorkType, f.WorkTypeRaw, f.Note, f.ArchiveSizeRaw, f.ArchiveSizeBytes, f.MP3SizeRaw, f.MP3SizeBytes,
 			count, sum, size, row.SourceRow, s.id, indexChanged, s.id, s.now, w.id); err != nil {
 			return fmt.Errorf("update work: %w", err)
 		}
@@ -391,6 +417,12 @@ func (s *syncer) updateRow(w *storedWork, row sourceRow) error {
 		s.stats.Unchanged++
 	}
 	return nil
+}
+
+// actorsChanged reports whether two raw texts name different voice actors, or
+// the same ones in another order.
+func actorsChanged(before, after sql.NullString) bool {
+	return before != after && !slices.Equal(splitVoiceActors(before), splitVoiceActors(after))
 }
 
 // writeActors replaces the work's voice actor rows with the names split from raw.

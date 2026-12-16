@@ -1,8 +1,9 @@
 # DLTree: Data Model and Import
 
 The schema is [`backend/migrations/0001_init.sql`](../../backend/migrations/0001_init.sql)
-plus `0002_downloads.sql` (the download columns and tables below) and
-`0003_par2.sql` (`download_links.is_par2` and `works.par2_link_count`).
+plus `0002_downloads.sql` (the download columns and tables below),
+`0003_par2.sql` (`download_links.is_par2` and `works.par2_link_count`), and
+`0004_work_types.sql` (`work_type_aliases` and `works.work_type_raw`).
 This page gives the rules the columns follow. Times are RFC 3339 UTC text.
 Booleans are `0`/`1` integers.
 
@@ -10,10 +11,11 @@ Booleans are `0`/`1` integers.
 
 | Table | Holds |
 | --- | --- |
-| `imports` | One row per import attempt, its options, status, and counts. Its `id` is also the index revision an import creates. |
+| `imports` | One row per import attempt, its options, status, and counts. Its `id` is also the index revision an import creates. A rewrite of index-visible values outside an import records itself here too ([Work Types](#work-types), [Voice Actors](#voice-actors)). |
 | `import_errors` | Row-level problems an import found. Deleted with their import. |
 | `works` | One row per work code ever imported. Soft-deleted when a full-sync import no longer lists it. |
-| `voice_actors`, `work_voice_actors` | Voice actor names split from `works.voice_actors_raw`, in source order. |
+| `work_type_aliases` | Spellings of a work type and the canonical value each stands for ([Work Types](#work-types)). Filled by migrations. |
+| `voice_actors`, `work_voice_actors` | Voice actor names split from `works.voice_actors_raw`, in source order ([Voice Actors](#voice-actors)). |
 | `download_links` | MEGA links per work. A changed link set soft-deletes the old rows and inserts new ones, so history stays. |
 | `downloads` | One row per download request for one work: its folder and status. Never deleted. |
 | `download_items` | One row per link of a download: what `mega-get` did with it. |
@@ -27,7 +29,8 @@ Booleans are `0`/`1` integers.
 | Column | Rule |
 | --- | --- |
 | `code` | The `DLsite_RJcode` cell, trimmed, case kept. Unique as stored. Lookups that must ignore case use `code = ? COLLATE NOCASE` (index `works_code_nocase`). No pattern check: `RJ`, `VJ`, `BJ`, `d_` and others are all valid. |
-| `title`, `circle`, `voice_actors_raw`, `tags_raw`, `work_type`, `note` | Normalized text (below). `circle` is the whole `DLsite_Club` cell; it is never split. |
+| `title`, `circle`, `voice_actors_raw`, `tags_raw`, `note` | Normalized text (below). `circle` is the whole `DLsite_Club` cell; it is never split. |
+| `work_type`, `work_type_raw` | `work_type_raw` is the normalized `DLsite_Type` text; `work_type` is its canonical value ([Work Types](#work-types)). Everything that shows, filters, or serves a type reads `work_type`. |
 | `sale_date` | `YYYY-MM-DD` when the cell is a date or a date-time; otherwise the trimmed text, with an `invalid_sale_date_format` row error. |
 | `archive_size_raw/_bytes`, `mp3_size_raw/_bytes` | Raw text and parsed bytes (below). Bytes are `NULL` when the text does not parse. |
 | `link_count`, `link_bytes` | Count and byte sum of the work's active links. Kept in step by the sync engine. |
@@ -35,7 +38,7 @@ Booleans are `0`/`1` integers.
 | `source_row` | Row number in the last source that listed the work. Not a change. |
 | `is_deleted`, `deleted_at` | Set when a full-sync import does not list the work. Cleared when a later import lists it again. |
 | `first_import_id`, `last_import_id` | First import that listed the work, and the last one. |
-| `changed_revision` | Id of the import that last changed an index-visible field (`code` on insert, `title`, `circle`, `size_bytes`) or flipped `is_deleted`. |
+| `changed_revision` | Id of the import that last changed an index-visible field (`code` on insert, `title`, `circle`, `size_bytes`, the voice actor names, `sale_date`, `work_type`) or flipped `is_deleted`. `first_import_id`, which the API serves as `listedRevision`, never changes and is not part of the rule. |
 | `created_at`, `updated_at` | Insert time, and the last time any stored field or the link set changed. |
 | `par2_link_count` | Active links that are `.par2` files (`download_links.is_par2`). Kept in step by the sync engine with the link set. |
 | `downloaded_link_count` | Active links that are not `.par2` files, with `downloaded_at` set. Kept in step by the sync engine and by completed downloads; never moves `updated_at` or `changed_revision`. |
@@ -123,10 +126,8 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
   `NULL`.
 - Work code: normalized text; `NULL` is a `missing_work_code` error and the row
   is skipped.
-- Voice actors: split the raw text on runs of two or more whitespace
-  characters, then on `、`, `，`, and `,`; trim each part; drop empties; remove
-  duplicates keeping the first. The raw text is kept in `voice_actors_raw`;
-  `work_voice_actors.position` is the name's 0-based index in that order.
+- Voice actors: [Voice Actors](#voice-actors).
+- Work types: normalized text, then [Work Types](#work-types).
 - Sizes: `^([0-9]+(\.[0-9]+)?)\s*(B|KB|MB|GB|TB)$`, case-insensitive, with
   1024-based units, truncated to an integer. Non-empty text that does not match
   is an `invalid_size` error; the row still imports.
@@ -139,6 +140,82 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
   `DLsite_saledate` value that is digits with an optional fraction, from `1` to
   `2958465` (9999-12-31), is a serial in the workbook's date system (1900 or
   1904). Legacy database text is never read as a serial.
+
+## Voice Actors
+
+Split the raw text on runs of two or more whitespace characters, then on `、`,
+`，`, and `,`, then on `/` and `／`; trim each part; drop empties; remove
+duplicates keeping the first. The raw text is kept in `voice_actors_raw`;
+`work_voice_actors.position` is the name's 0-based index in that order.
+
+A slash does not always separate two people, so a name stays whole when:
+
+- it is a single performer's credit: `N/A`, or a line of the
+  [voice actor credits file](#voice-actor-credits-file) (matched without case
+  or spaces around the slash);
+- any part has no letter, as in a date typed into the cell
+  (`2024/01/02 00:00`);
+- any part starts with `cv:`, `cv：`, or `cv.`, which pairs a character with
+  its performer (`Example character/cv:Name A`);
+- any part has an unmatched bracket, as in `Name A（alias／other）`.
+
+Slashes with no name between them are dropped.
+
+Stored rows can predate the slash rule. `serve` and `import` compare them at
+startup for every work whose raw text holds a slash, and rewrite those that
+differ. Listed works that change move to a new revision, recorded as a
+completed `imports` row with source name `Voice actor cleanup`; removed works
+are rewritten without moving. Joined names that no work uses any more are
+deleted. When every work agrees, nothing is written.
+
+### Voice Actor Credits File
+
+`$DLTREE_CONFIG_DIR/voice-actor-credits.txt` is an optional, operator-kept
+list of credits that hold a slash but name one performer, such as a name
+beside its reading (`Name K/Reading K`). It is UTF-8 text with one credit per
+line; blank lines, lines starting with `#`, and lines with no slash between
+two parts are skipped. `serve` and `import` read it at startup, before the
+comparison above, so adding a credit joins its stored names again and removing
+one splits them, each at a new revision. A missing file lists nothing; a file
+that cannot be read stops startup. Changes take effect at the next start.
+
+## Work Types
+
+Workbooks spell one category of work several ways: Japanese, simplified and
+traditional Chinese, and synonyms. `work_type_aliases` maps a spelling to the
+canonical value of its category, matched exactly against the normalized text.
+A spelling with no row is stored as it is, so no type is ever dropped. A
+canonical value is never an alias, so one lookup is enough.
+
+| `work_type` | Category | Spellings it takes in include |
+| --- | --- | --- |
+| `音声·ASMR` | Voice and ASMR | `ボイス・ASMR`, `聲音·ASMR` |
+| `视频` | Video | `動画`, `动画`, `動畫`, `動画·AI` |
+| `角色扮演` | Role-playing game | `ロールプレイング` |
+| `模拟` | Simulation game | `シミュレーション` |
+| `冒险` | Adventure game | `アドベンチャー` |
+| `动作` | Action game | `アクション` |
+| `射击` | Shooting game | `シューティング` |
+| `益智` | Puzzle game | `パズル`, `解谜` |
+| `打字` | Typing game | `タイピング` |
+| `桌游` | Table game | `テーブル`, `目录` |
+| `电子小说` | Digital novel | `デジタルノベル` |
+| `其他游戏` | Other game | `その他ゲーム` |
+| `CG·插画` | CG and illustration | `CG`, `CG・イラスト` |
+| `漫画` | Manga | `マンガ`, `电子漫画` |
+| `有声漫画` | Voiced comic | `音声漫画`, `ボイスコミック`, `ボイコミ` |
+| `小说` | Novel | `ノベル` |
+| `音乐` | Music | `音楽` |
+| `声音素材` | Sound material | `音素材` |
+| `图片素材` | Image material | `画像素材` |
+| `工具／装饰` | Tool and accessory | `ツール／アクセサリ` |
+| `其他` | Other | `その他` |
+
+The full list is the rows of `work_type_aliases`. A migration that changes it
+also rewrites the stored works from `work_type_raw`. Where listed works change,
+it takes a new revision by inserting a completed `imports` row (source name
+`Work type cleanup`) and setting their `changed_revision` to its id, as
+`0004_work_types.sql` does. Removed works are rewritten without moving.
 
 ## Workbook Input
 
@@ -212,7 +289,12 @@ These rules carry over from DLTreeDownloader-SQLite unchanged.
      `downloaded_link_count`. Each new row takes `downloaded_at` as described
      under [`download_links`](#download_links). Queued download items keep
      pointing at the old rows; the scheduler fails them with `link_removed`.
-   - A change to `title`, `circle`, or `size_bytes` sets `changed_revision`.
+   - A change to `title`, `circle`, `size_bytes`, the voice actor names,
+     `sale_date`, or `work_type` sets `changed_revision`. Names are compared
+     after splitting, and a new spelling of the same work type changes only
+     `work_type_raw`, so neither rewriting counts by itself. `sale_date` is
+     compared as stored, so one unparsed text replaced by another counts,
+     although the API sends `null` for both.
    - Report progress every 500 rows and check for cancellation. `Total` is
      the row count a legacy database reports, or for a workbook the last row
      of the sheet's `<dimension>` minus the header; `0` when the workbook has

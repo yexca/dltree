@@ -114,6 +114,15 @@ func Run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 	return run(ctx, db, path, opts, progress)
 }
 
+// ResplitVoiceActors brings the stored voice actors in line with the current
+// split rule and returns how many listed works changed. Those move to a new
+// revision, recorded as an import named "Voice actor cleanup". It writes
+// nothing when every work already agrees, so serve and import call it at
+// startup.
+func ResplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
+	return resplitVoiceActors(ctx, db)
+}
+
 // RecoverInterrupted marks every running import failed with error code
 // "interrupted" and returns how many it changed. serve calls it at startup.
 func RecoverInterrupted(ctx context.Context, db *store.DB) (int, error) {

@@ -195,6 +195,8 @@ type healthBody struct {
 	EntryCount int64   `json:"entryCount"`
 	UpdatedAt  *string `json:"updatedAt"`
 	ServerName *string `json:"serverName"`
+	// Fields lists the optional entry fields the server sends.
+	Fields []string `json:"fields"`
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) error {
@@ -205,7 +207,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback()
 
-	body := healthBody{API: apiName, Version: apiVersion}
+	body := healthBody{API: apiName, Version: apiVersion, Fields: optionalFields}
 	if body.Revision, err = currentRevision(ctx, tx); err != nil {
 		return err
 	}

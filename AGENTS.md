@@ -29,7 +29,8 @@ shape.
 - A work is identified by its stored `code`. Works and links are soft-deleted,
   never hard-deleted, so tombstones and link history survive.
 - `changed_revision` moves only on an index-visible change (`title`, `circle`,
-  `size_bytes`, deletion flag) or an insert. The index revision never
+  `size_bytes`, voice actors, `sale_date`, `work_type`, deletion flag) or an
+  insert. The index revision never
   decreases. Downloads never move it, nor `updated_at`.
 - Error messages sent to clients never contain paths, tokens, passwords, or
   MEGA URLs (admin work detail is the one place URLs appear). MEGAcmd output

@@ -24,7 +24,8 @@ type workFields struct {
 	VoiceActorsRaw   sql.NullString
 	TagsRaw          sql.NullString
 	SaleDate         sql.NullString
-	WorkType         sql.NullString
+	WorkType         sql.NullString // canonical spelling
+	WorkTypeRaw      sql.NullString // the source's spelling
 	Note             sql.NullString
 	ArchiveSizeRaw   sql.NullString
 	ArchiveSizeBytes sql.NullInt64

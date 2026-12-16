@@ -76,6 +76,14 @@ func serve(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Warn("marked interrupted imports failed", "count", n)
 	}
+	if _, err := importer.LoadVoiceActorCredits(cfg.VoiceActorCreditsPath()); err != nil {
+		return err
+	}
+	if n, err := importer.ResplitVoiceActors(ctx, db); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Info("split joined voice actor names", "works", n)
+	}
 
 	// 4. Expired admin sessions.
 	sessions := auth.NewSessions(db, cfg.AdminPassword)
