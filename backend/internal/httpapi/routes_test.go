@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"encoding/csv"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -221,11 +222,36 @@ func TestImportRoutes(t *testing.T) {
 	}
 	want := "\xef\xbb\xbfrow_number,work_code,error_type,message,raw_value\n" +
 		"12,RJ01000001,invalid_size,Archive size could not be parsed.,about 1GB\n" +
-		"14,,missing_work_code,Work code is empty.,\"=cmd, \"\"quoted\"\"\"\n"
+		"14,,missing_work_code,Work code is empty.,\"'=cmd, \"\"quoted\"\"\"\n"
 	if w.Body.String() != want {
 		t.Fatalf("csv = %q", w.Body.String())
 	}
 	expectError(t, ts.do(http.MethodGet, "/api/imports/99/errors.csv", nil), http.StatusNotFound, "not_found")
+}
+
+// Workbook text that a spreadsheet app would run as a formula is exported as text.
+func TestImportErrorsCSVFormulas(t *testing.T) {
+	ts := newServer(t)
+	imp := workstest.AddImport(t, ts.db, workstest.Import{})
+	values := []string{"=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "1=1", "a-b"}
+	for i, v := range values {
+		workstest.AddImportError(t, ts.db, imp, int64(i+1), v, "invalid_size", "Archive size could not be parsed.", v)
+	}
+	w := ts.do(http.MethodGet, fmt.Sprintf("/api/imports/%d/errors.csv", imp), nil)
+	expectStatus(t, w, http.StatusOK)
+	rows, err := csv.NewReader(w.Body).ReadAll()
+	if err != nil || len(rows) != len(values)+1 {
+		t.Fatalf("csv = %q, %v", rows, err)
+	}
+	for i, v := range values {
+		want := v
+		if i < 6 {
+			want = "'" + v
+		}
+		if row := rows[i+1]; row[1] != want || row[4] != want {
+			t.Errorf("cells of %q = %q, %q; want %q", v, row[1], row[4], want)
+		}
+	}
 }
 
 func TestUploadStartsJobAndDeletesFile(t *testing.T) {

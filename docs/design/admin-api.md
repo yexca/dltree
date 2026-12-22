@@ -285,7 +285,10 @@ filters by `errorType`; `types` always counts every error of the import.
 
 `text/csv; charset=utf-8` with a BOM, `Content-Disposition: attachment;
 filename="import-<id>-errors.csv"`. Columns: `row_number`, `work_code`,
-`error_type`, `message`, `raw_value`.
+`error_type`, `message`, `raw_value`. A `work_code` or `raw_value` that starts
+with `=`, `+`, `-`, `@`, a tab, or a carriage return has an apostrophe (`'`)
+before it, so a spreadsheet app shows it as text instead of running it as a
+formula.
 
 ## Jobs
 

@@ -285,7 +285,7 @@ func (s *server) exportImportErrors(w http.ResponseWriter, r *http.Request) {
 		if e.RowNumber != nil {
 			row = strconv.FormatInt(*e.RowNumber, 10)
 		}
-		return cw.Write([]string{row, deref(e.WorkCode), e.ErrorType, e.Message, deref(e.RawValue)})
+		return cw.Write([]string{row, csvText(deref(e.WorkCode)), e.ErrorType, e.Message, csvText(deref(e.RawValue))})
 	})
 	cw.Flush()
 	if err == nil {
@@ -294,6 +294,15 @@ func (s *server) exportImportErrors(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("import errors export stopped", "import_id", id, "err", err)
 	}
+}
+
+// csvText puts an apostrophe before workbook text that a spreadsheet app would
+// run as a formula.
+func csvText(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
 }
 
 func deref(s *string) string {
