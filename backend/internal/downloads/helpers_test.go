@@ -2,6 +2,7 @@ package downloads_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"io"
@@ -37,6 +38,11 @@ type harnessOption func(*downloads.Options)
 
 func withStall(d time.Duration) harnessOption {
 	return func(o *downloads.Options) { o.StallTimeout = d }
+}
+
+// withSlowSample samples once a second, for a test that lets minutes pass.
+func withSlowSample() harnessOption {
+	return func(o *downloads.Options) { o.SampleInterval = time.Second }
 }
 
 func newHarness(t *testing.T, opts ...harnessOption) *harness {
@@ -192,20 +198,72 @@ func (h *harness) status() downloads.QueueStatus {
 	return st
 }
 
+// paused reports whether the queue is paused with reason in memory.
+func (h *harness) paused(reason downloads.PauseReason) bool {
+	st := h.status()
+	return st.Paused && st.PauseReason != nil && *st.PauseReason == reason
+}
+
+// storedPause returns the stored pause settings, empty when never stored.
+func (h *harness) storedPause() (paused, reason string) {
+	h.db.Read.QueryRow(`SELECT value FROM settings WHERE key = ?`, downloads.KeyPaused).Scan(&paused)
+	h.db.Read.QueryRow(`SELECT value FROM settings WHERE key = ?`, downloads.KeyPauseReason).Scan(&reason)
+	return paused, reason
+}
+
+// waitPaused waits until the queue is paused with reason, in memory and stored.
 func (h *harness) waitPaused(reason downloads.PauseReason) {
 	h.t.Helper()
 	if !h.fake.WaitFor(func() bool {
-		st := h.status()
-		return st.Paused && st.PauseReason != nil && *st.PauseReason == reason
+		paused, stored := h.storedPause()
+		return h.paused(reason) && paused == "1" && stored == string(reason)
 	}) {
-		h.t.Fatalf("queue = %+v, want paused with %s", h.status(), reason)
+		paused, stored := h.storedPause()
+		h.t.Fatalf("queue = %+v, stored pause %q %q, want paused with %s", h.status(), paused, stored, reason)
 	}
-	var paused, stored string
-	h.db.Read.QueryRow(`SELECT value FROM settings WHERE key = ?`, downloads.KeyPaused).Scan(&paused)
-	h.db.Read.QueryRow(`SELECT value FROM settings WHERE key = ?`, downloads.KeyPauseReason).Scan(&stored)
-	if paused != "1" || stored != string(reason) {
-		h.t.Fatalf("stored pause = %q %q", paused, stored)
+}
+
+// waitEnded waits until no mega-get runs.
+func (h *harness) waitEnded() {
+	h.t.Helper()
+	if !h.fake.WaitFor(func() bool { active, _ := h.fake.Active(); return active == 0 }) {
+		h.t.Fatal("mega-get never ended")
 	}
+}
+
+// holdWriter begins a write transaction, as an import in this process does,
+// or one in another process (a second DB on the same file).
+func (h *harness) holdWriter(otherProcess bool) *sql.Tx {
+	h.t.Helper()
+	db := h.db
+	if otherProcess {
+		var seq int
+		var name, path string
+		if err := h.db.Read.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+			h.t.Fatal(err)
+		}
+		other, err := store.Open(context.Background(), path, 1)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.t.Cleanup(func() { other.Close() })
+		db = other
+	}
+	held, err := db.Write.Begin()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return held
+}
+
+// failOutcomes makes recording an outcome fail with an error that is not a
+// busy writer, until the returned function runs. Canceling still works.
+func (h *harness) failOutcomes() (repair func()) {
+	h.t.Helper()
+	h.exec(`CREATE TRIGGER fail_outcomes BEFORE UPDATE OF status ON download_items
+		WHEN OLD.status = 'running' AND NEW.status <> 'canceled'
+		BEGIN SELECT RAISE(ABORT, 'example failure'); END`)
+	return func() { h.exec(`DROP TRIGGER fail_outcomes`) }
 }
 
 func expectHTTPError(t *testing.T, err error, status int, code string) {

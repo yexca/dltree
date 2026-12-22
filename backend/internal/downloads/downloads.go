@@ -101,8 +101,11 @@ type Queue struct {
 
 	wake chan struct{}
 
-	// pauseMu orders pause changes so memory and the stored settings agree.
-	pauseMu sync.Mutex
+	// ctx ends when Shutdown begins; nothing waits for the writer past that
+	// except persist.
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	// moveMu serializes moving finished files into target folders so concurrent
 	// workers cannot race between Lstat and Rename.
 	moveMu sync.Mutex
@@ -115,7 +118,6 @@ type Queue struct {
 	minFreeMB   int64
 	started     bool
 	stopping    bool
-	loopCancel  context.CancelFunc
 	loopDone    chan struct{}
 	wg          sync.WaitGroup
 }
@@ -138,6 +140,7 @@ func New(opts Options) *Queue {
 		concurrency: DefaultConcurrency,
 		minFreeMB:   DefaultMinFreeMB,
 	}
+	q.ctx, q.cancel = context.WithCancel(context.Background())
 	if q.getAvail == nil {
 		q.getAvail = func() error { return nil }
 	}

@@ -81,7 +81,7 @@ still counts toward `link_count` and `link_bytes`.
 | `folder` | Rendered folder, relative to `DLTREE_DOWNLOADS_DIR`, `/`-separated. Fixed when the row is created. |
 | `status` | `queued`, `running`, `completed`, `failed`, `canceled`; follows the items. |
 | `total_bytes` | Sum of the items' `size_bytes`. |
-| `created_at`, `started_at`, `finished_at` | Created; first item of the current run started (`NULL` before that); no item active any more. A retry of a finished download clears the last two. |
+| `created_at`, `started_at`, `finished_at` | Created; first item of the current run started (`NULL` before that); latest `finished_at` of its items (`NULL` while one is active). A retry of a finished download clears the last two. |
 
 `download_items`:
 

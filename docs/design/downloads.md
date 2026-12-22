@@ -162,7 +162,8 @@ the mark) and recomputes `works.downloaded_link_count`. Neither touches
 `updated_at` or `changed_revision`: downloads are invisible to the Work Index
 API.
 
-A download's status follows its items after every change:
+A download's status follows its items after every change, and its
+`finished_at` is the latest one of its items:
 
 | Items | Download `status` |
 | --- | --- |
@@ -221,11 +222,27 @@ the queue status `message`.
 
 ## While An Import Runs
 
-An import holds the database writer for up to a minute. Admin requests that
-write to the queue (request, cancel, retry, pause, resume) answer
-`409 import_running` instead of waiting. The scheduler's own writes wait up to
-3 minutes for the writer, whether the import runs in the server or in another
-process (`dltree import`); `mega-get` runs outside any transaction.
+An import holds the database writer, for minutes when it is large or the disk
+is slow. Admin requests that write to the queue (request, cancel, retry, pause,
+resume) answer `409 import_running` instead of waiting. The scheduler's own
+writes wait for the writer as long as the import takes, whether it runs in the
+server or in another process (`dltree import`); `mega-get` runs outside any
+transaction. Until the writer is free:
+
+- An item that is about to start stays `queued`.
+- An item whose `mega-get` has ended stays `running` and still counts towards
+  `download.concurrency`. Its outcome is kept in memory, and once recorded its
+  `finished_at` and the links' `downloaded_at` say when the run ended.
+- A pause the scheduler decides on (`disk_space`, `mega_quota`,
+  `mega_unavailable`) holds at once and is stored later. A resume or another
+  pause that comes in between is what gets stored.
+
+An outcome or such a pause that cannot be written for another reason, such as
+a full disk, is tried again every 5 seconds until it can. A shutdown gives
+these writes 5 more seconds. An item that is still not recorded then goes back
+to `queued` as in [Restart](#restart): its file is downloaded again and found
+`already present`, and a pause that was not stored comes back when the item
+meets the same problem.
 
 ## MEGAcmd Facts To Confirm
 

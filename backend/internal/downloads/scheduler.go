@@ -52,9 +52,19 @@ func (ri *runningItem) stop(r stopReason) {
 	}
 }
 
-// writeTimeout bounds the scheduler's own writes, which wait (BeginWrite) for
-// the writer an import in this or another process may hold for minutes.
-const writeTimeout = 3 * time.Minute
+// The scheduler's own writes wait (BeginWrite) for the writer an import in
+// this or another process holds, for as long as it takes. Starting an item is
+// only put off by that; what a run left to record must also survive other
+// errors, so persist repeats it.
+const (
+	// writeRetry is the wait before a write that failed is tried again.
+	writeRetry = 5 * time.Second
+	// writeLogEvery is how often a write that keeps failing is logged.
+	writeLogEvery = 10 * time.Minute
+	// stopWriteWait is what a write still gets once the queue stops: long
+	// enough for the import that stops with the server to free the writer.
+	stopWriteWait = 5 * time.Second
+)
 
 // maxMessageChars bounds download_items.message.
 const maxMessageChars = 1000
@@ -90,16 +100,15 @@ func (q *Queue) Recover(ctx context.Context) error {
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("downloads: recover: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE download_items SET status = 'queued', finished_at = NULL
 		WHERE status = 'running'`); err != nil {
 		return fmt.Errorf("downloads: recover: %w", err)
 	}
-	now := q.timestamp()
 	for _, id := range ids {
-		if err := refreshDownload(ctx, tx, id, now); err != nil {
+		if err := refreshDownload(ctx, tx, id); err != nil {
 			return err
 		}
 	}
@@ -134,10 +143,8 @@ func (q *Queue) Start() {
 		return
 	}
 	q.started = true
-	ctx, cancel := context.WithCancel(context.Background())
-	q.loopCancel = cancel
 	q.loopDone = make(chan struct{})
-	go q.loop(ctx)
+	go q.loop(q.ctx)
 }
 
 func (q *Queue) loop(ctx context.Context) {
@@ -200,8 +207,10 @@ func (q *Queue) schedule(ctx context.Context) {
 			return
 		}
 		if c.linkDeleted {
-			if err := q.failLinkRemoved(c); err != nil {
-				slog.Error("fail a download item whose link was removed", "item_id", c.id, "err", err)
+			if err := q.failLinkRemoved(ctx, c); err != nil {
+				if ctx.Err() == nil {
+					slog.Error("fail a download item whose link was removed", "item_id", c.id, "err", err)
+				}
 				return
 			}
 			continue
@@ -216,9 +225,8 @@ func (q *Queue) schedule(ctx context.Context) {
 			if free-runningPending-c.size < minFree {
 				slog.Warn("download queue paused: not enough free space", "item_id", c.id,
 					"free", formatBytes(free), "needed", formatBytes(runningPending+c.size+minFree))
-				if err := q.setPause(ctx, true, PauseDiskSpace); err != nil {
-					slog.Error("store the download queue pause", "err", err)
-				}
+				q.pauseNow(PauseDiskSpace)
+				q.persist("store the download queue pause", c.id, q.storePause)
 				return
 			}
 		}
@@ -257,9 +265,7 @@ func (q *Queue) nextQueued(ctx context.Context, exclude map[int64]bool) (candida
 	return candidate{}, false, rows.Err()
 }
 
-func (q *Queue) failLinkRemoved(c candidate) error {
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-	defer cancel()
+func (q *Queue) failLinkRemoved(ctx context.Context, c candidate) error {
 	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return err
@@ -273,7 +279,7 @@ func (q *Queue) failLinkRemoved(c candidate) error {
 		return err
 	}
 	if n, _ := r.RowsAffected(); n > 0 {
-		if err := refreshDownload(ctx, tx, c.downloadID, now); err != nil {
+		if err := refreshDownload(ctx, tx, c.downloadID); err != nil {
 			return err
 		}
 	}
@@ -290,7 +296,9 @@ type outcome struct {
 }
 
 // run fetches one item: mark it running, run mega-get into its staging
-// directory, decide the outcome, move the file into place, clean up.
+// directory, decide the outcome, move the file into place, clean up, and
+// record the outcome. The item holds its place in the queue until that is
+// written, so it is neither started twice nor forgotten.
 func (q *Queue) run(ri *runningItem) {
 	defer q.wg.Done()
 	wake := true
@@ -311,9 +319,11 @@ func (q *Queue) run(ri *runningItem) {
 		return
 	}
 
-	if started, err := q.markRunning(ri); err != nil {
+	if started, err := q.markRunning(q.ctx, ri); err != nil {
 		wake = false
-		slog.Error("start a download item", "item_id", ri.id, "err", err)
+		if q.ctx.Err() == nil {
+			slog.Error("start a download item", "item_id", ri.id, "err", err)
+		}
 		return
 	} else if !started {
 		return // canceled while it was being started
@@ -396,16 +406,42 @@ func (q *Queue) run(ri *runningItem) {
 	if err := os.RemoveAll(ri.staging); err != nil {
 		logWarn("remove a download staging directory", "item_id", ri.id, "err", err)
 	}
+	if out.status == StatusCompleted {
+		ri.done.Store(ri.size) // the last sample may be older than the end
+	}
 	if out.pause != PauseNone {
-		pctx, pcancel := context.WithTimeout(context.Background(), writeTimeout)
-		if err := q.setPause(pctx, true, out.pause); err != nil {
-			slog.Error("store the download queue pause", "err", err)
-		}
-		pcancel()
+		q.pauseNow(out.pause)
 		slog.Warn("download queue paused", "reason", string(out.pause), "item_id", ri.id)
 	}
-	if err := q.finish(ri, out); err != nil {
-		slog.Error("record a download item's outcome", "item_id", ri.id, "err", err)
+	ended := q.timestamp()
+	q.persist("record a download item's outcome", ri.id, func(ctx context.Context) error {
+		return q.finish(ctx, ri, out, ended)
+	})
+}
+
+// persist repeats write until it succeeds. Once the queue stops it gives up
+// after stopWriteWait; Recover then repairs the row at the next start.
+func (q *Queue) persist(what string, itemID int64, write func(context.Context) error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := context.AfterFunc(q.ctx, func() { time.AfterFunc(stopWriteWait, cancel) })
+	defer stop()
+	var logged time.Time
+	for {
+		err := write(ctx)
+		if err == nil {
+			return
+		}
+		if ctx.Err() == nil && (logged.IsZero() || time.Since(logged) >= writeLogEvery) {
+			slog.Error(what+"; trying again", "item_id", itemID, "err", err)
+			logged = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			slog.Warn(what+": given up because the server stops", "item_id", itemID)
+			return
+		case <-time.After(writeRetry):
+		}
 	}
 }
 
@@ -550,9 +586,7 @@ func (q *Queue) sampleLoop(ri *runningItem, stop <-chan struct{}) {
 }
 
 // markRunning marks the item running; false when it is no longer queued.
-func (q *Queue) markRunning(ri *runningItem) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-	defer cancel()
+func (q *Queue) markRunning(ctx context.Context, ri *runningItem) (bool, error) {
 	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return false, err
@@ -572,26 +606,29 @@ func (q *Queue) markRunning(ri *runningItem) (bool, error) {
 		now, ri.downloadID); err != nil {
 		return false, err
 	}
-	if err := refreshDownload(ctx, tx, ri.downloadID, now); err != nil {
+	if err := refreshDownload(ctx, tx, ri.downloadID); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
 }
 
-// finish writes the outcome of a run. An item that is no longer running (the
-// administrator canceled it) keeps its row.
-func (q *Queue) finish(ri *runningItem, out outcome) error {
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
-	defer cancel()
+// finish writes the outcome of a run that ended at ended, with the pause it
+// caused. An item that is no longer running (the administrator canceled it)
+// keeps its row.
+func (q *Queue) finish(ctx context.Context, ri *runningItem, out outcome, ended string) error {
 	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	now := q.timestamp()
+	if out.pause != PauseNone {
+		if err := q.putPause(ctx, tx); err != nil {
+			return err
+		}
+	}
 	var finished, code, msg, exit any
 	if out.status != StatusQueued {
-		finished = now
+		finished = ended
 	}
 	if out.errorCode != "" {
 		code = out.errorCode
@@ -608,14 +645,14 @@ func (q *Queue) finish(ri *runningItem, out outcome) error {
 		return err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
-		return nil
+		return tx.Commit()
 	}
 	if out.status == StatusCompleted {
-		if err := markDownloaded(ctx, tx, ri.workID, ri.url, now); err != nil {
+		if err := markDownloaded(ctx, tx, ri.workID, ri.url, ended); err != nil {
 			return err
 		}
 	}
-	if err := refreshDownload(ctx, tx, ri.downloadID, now); err != nil {
+	if err := refreshDownload(ctx, tx, ri.downloadID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -703,17 +740,18 @@ func numberedName(name string, n int, dir bool) string {
 }
 
 // Shutdown stops the scheduler: no item starts, running items stop and go
-// back to queued. It returns when they have, or when ctx ends.
+// back to queued. It returns when they have, or when ctx ends. An outcome that
+// still waits for the writer is given up after stopWriteWait.
 func (q *Queue) Shutdown(ctx context.Context) error {
 	q.mu.Lock()
 	q.stopping = true
 	for _, ri := range q.running {
 		ri.stop(stopRequeue)
 	}
-	cancel, done := q.loopCancel, q.loopDone
+	done := q.loopDone
 	q.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	q.cancel()
+	if done != nil {
 		select {
 		case <-done:
 		case <-ctx.Done():

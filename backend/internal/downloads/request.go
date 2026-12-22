@@ -137,7 +137,7 @@ func plan(ctx context.Context, tx queryer, reqs []WorkRequest) ([]plannedWork, e
 			}
 			links = append(links, l)
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, fmt.Errorf("downloads: read links: %w", err)
 		}
 
@@ -352,7 +352,7 @@ func (q *Queue) Cancel(ctx context.Context, id int64) (Download, error) {
 		return Download{}, fmt.Errorf("downloads: cancel: %w", err)
 	}
 	if n, _ := r.RowsAffected(); n > 0 {
-		if err := refreshDownload(ctx, tx, id, now); err != nil {
+		if err := refreshDownload(ctx, tx, id); err != nil {
 			return Download{}, err
 		}
 	}
@@ -399,7 +399,6 @@ func (q *Queue) Retry(ctx context.Context, id int64) (Download, error) {
 		return Download{}, fmt.Errorf("downloads: retry: %w", err)
 	}
 	defer tx.Rollback()
-	now := q.timestamp()
 	r, err := tx.ExecContext(ctx, `UPDATE download_items SET status = 'queued', exit_code = NULL, error_code = NULL,
 		message = NULL, finished_at = NULL
 		WHERE download_id = ? AND status IN ('failed', 'canceled')
@@ -416,7 +415,7 @@ func (q *Queue) Retry(ctx context.Context, id int64) (Download, error) {
 			WHERE id = ? AND finished_at IS NOT NULL`, id); err != nil {
 			return Download{}, fmt.Errorf("downloads: retry: %w", err)
 		}
-		if err := refreshDownload(ctx, tx, id, now); err != nil {
+		if err := refreshDownload(ctx, tx, id); err != nil {
 			return Download{}, err
 		}
 	}
@@ -446,42 +445,70 @@ func (q *Queue) SetPaused(ctx context.Context, paused bool) (QueueStatus, error)
 	return q.Status(ctx)
 }
 
-// setPause changes the pause state in memory at once (so the scheduler sees
-// it) and stores it, rolling back the in-memory change if storing fails.
-func (q *Queue) setPause(ctx context.Context, paused bool, reason PauseReason) (retErr error) {
-	q.pauseMu.Lock()
-	defer q.pauseMu.Unlock()
-	q.mu.Lock()
-	prevPaused, prevReason := q.paused, q.pauseReason
-	q.paused, q.pauseReason = paused, reason
-	q.mu.Unlock()
-	defer func() {
-		if retErr != nil {
-			q.mu.Lock()
-			q.paused, q.pauseReason = prevPaused, prevReason
-			q.mu.Unlock()
-		}
-	}()
+// setPause changes the pause state for a request, stored and in memory
+// together, once it has the writer.
+func (q *Queue) setPause(ctx context.Context, paused bool, reason PauseReason) error {
 	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("downloads: store pause: %w", err)
 	}
 	defer tx.Rollback()
+	q.mu.Lock()
+	prevPaused, prevReason := q.paused, q.pauseReason
+	q.paused, q.pauseReason = paused, reason
+	q.mu.Unlock()
+	if err = q.putPause(ctx, tx); err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		q.mu.Lock()
+		// A pause the scheduler set meanwhile stays.
+		if q.paused == paused && q.pauseReason == reason {
+			q.paused, q.pauseReason = prevPaused, prevReason
+		}
+		q.mu.Unlock()
+		return fmt.Errorf("downloads: store pause: %w", err)
+	}
+	return nil
+}
+
+// pauseNow pauses the queue in memory at once, for a reason the scheduler
+// found. The caller then stores it with persist, which may take long.
+func (q *Queue) pauseNow(reason PauseReason) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.paused, q.pauseReason = true, reason
+}
+
+// storePause stores the pause state held in memory.
+func (q *Queue) storePause(ctx context.Context) error {
+	tx, err := q.db.BeginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := q.putPause(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// putPause writes the pause state held in memory, not the one that asked for
+// the write: a resume or another pause may have come while it waited. setPause
+// changes memory only while it holds the writer, so the two end up the same.
+func (q *Queue) putPause(ctx context.Context, tx *sql.Tx) error {
+	q.mu.Lock()
+	paused, reason := q.paused, q.pauseReason
+	q.mu.Unlock()
 	now := q.timestamp()
 	v := "0"
 	if paused {
 		v = "1"
 	}
 	if err := putSetting(ctx, tx, KeyPaused, v, now); err != nil {
-		return fmt.Errorf("downloads: store pause: %w", err)
+		return err
 	}
-	if err := putSetting(ctx, tx, KeyPauseReason, string(reason), now); err != nil {
-		return fmt.Errorf("downloads: store pause: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("downloads: store pause: %w", err)
-	}
-	return nil
+	return putSetting(ctx, tx, KeyPauseReason, string(reason), now)
 }
 
 // FolderPreview renders tmpl (the stored template when nil) for the work
@@ -520,9 +547,9 @@ func (q *Queue) FolderPreview(ctx context.Context, tmpl *string, code string) (s
 	return RenderFolder(t, w)
 }
 
-// refreshDownload sets a download's status from its items
+// refreshDownload sets a download's status and finish time from its items
 // (docs/design/downloads.md#completion).
-func refreshDownload(ctx context.Context, tx *sql.Tx, id int64, now string) error {
+func refreshDownload(ctx context.Context, tx *sql.Tx, id int64) error {
 	var c Counts
 	rows, err := tx.QueryContext(ctx, `SELECT status, COUNT(*) FROM download_items WHERE download_id = ? GROUP BY status`, id)
 	if err != nil {
@@ -537,13 +564,14 @@ func refreshDownload(ctx context.Context, tx *sql.Tx, id int64, now string) erro
 		}
 		c.add(s, n)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("downloads: refresh: %w", err)
 	}
 	status := downloadStatus(c)
 	final := status != StatusQueued && status != StatusRunning
 	_, err = tx.ExecContext(ctx, `UPDATE downloads SET status = ?,
-		finished_at = CASE WHEN ? THEN COALESCE(finished_at, ?) ELSE NULL END WHERE id = ?`, status, final, now, id)
+		finished_at = CASE WHEN ? THEN (SELECT MAX(finished_at) FROM download_items WHERE download_id = downloads.id) END
+		WHERE id = ?`, status, final, id)
 	if err != nil {
 		return fmt.Errorf("downloads: refresh: %w", err)
 	}
