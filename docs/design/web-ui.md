@@ -311,6 +311,7 @@ frontend/src/
   No browser tests.
 - Dev: `npm run dev` serves on 127.0.0.1:5173 and proxies `/api` and
   `/work-index` to `127.0.0.1:7648`, keeping the browser's `Host` for the
-  server's [origin check](overview.md#security-model). `VITE_MOCK=1` turns on a
-  dev-only mock of the Admin API (a Vite plugin with synthetic data) so the UI
-  can be built before the server lands; the mock never ships in the build.
+  server's [host and origin checks](overview.md#security-model).
+  `VITE_MOCK=1` turns on a dev-only mock of the Admin API (a Vite plugin with
+  synthetic data) so the UI can be built before the server lands; the mock
+  never ships in the build.

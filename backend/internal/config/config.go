@@ -19,6 +19,7 @@ type Config struct {
 	DBPath              string
 	StaticDir           string
 	AdminPassword       string
+	AllowedHosts        []string
 	IndexToken          string
 	UploadMaxBytes      int64
 	MegaCmdDir          string
@@ -78,10 +79,31 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.DBReadConnections, err = positiveInt(get("DLTREE_DB_READ_CONNECTIONS", "4"), "DLTREE_DB_READ_CONNECTIONS"); err != nil {
 		return Config{}, err
 	}
+	if c.AllowedHosts, err = hostNames(getenv("DLTREE_ALLOWED_HOSTS"), "DLTREE_ALLOWED_HOSTS"); err != nil {
+		return Config{}, err
+	}
 	if c.SessionCookieSecure, err = strconv.ParseBool(get("DLTREE_SESSION_COOKIE_SECURE", "false")); err != nil {
 		return Config{}, fmt.Errorf("config: DLTREE_SESSION_COOKIE_SECURE must be true or false")
 	}
 	return c, nil
+}
+
+// hostNames splits a comma-separated list of host names into lower case. An
+// entry that could never equal a request's host name, such as a URL or a name
+// with a port, is an error rather than a name that silently never matches.
+func hostNames(s, name string) ([]string, error) {
+	var names []string
+	for _, h := range strings.Split(s, ",") {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" {
+			continue
+		}
+		if strings.Trim(h, "abcdefghijklmnopqrstuvwxyz0123456789-_.") != "" {
+			return nil, fmt.Errorf("config: %s must list host names separated by commas, without a scheme, port, path, or wildcard", name)
+		}
+		names = append(names, h)
+	}
+	return names, nil
 }
 
 func positiveInt(s, name string) (int, error) {

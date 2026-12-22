@@ -11,13 +11,19 @@ built against this page; change it first when a shape must change.
   readable English for the UI and never contains paths, tokens, or passwords.
 - Paged lists take `page` (1-based, default 1) and `pageSize` (default 50, 1 to
   200) and return `{ "items": [...], "total": n, "page": p, "pageSize": s }`.
+- While `DLTREE_ADMIN_PASSWORD` is empty, every request, reads included, must
+  name `localhost`, a name under `.localhost`, an IP address, or a name in
+  `DLTREE_ALLOWED_HOSTS` in its `Host` header, with or without a port.
+  Otherwise `403 host_not_allowed`; its `message` names the two variables and
+  does not repeat the header. See the
+  [Security Model](overview.md#security-model).
 - Every mutating request (any method but `GET`, `HEAD`, `OPTIONS`) must send
   `X-DLTree-Request: 1`. A present `Origin` header must match the request host.
   Otherwise `403 forbidden`.
 - With `DLTREE_ADMIN_PASSWORD` set, every `/api/*` route except
   `GET /api/session` and `POST /api/session` needs a valid session cookie;
-  otherwise `401 unauthorized`. The CSRF check runs first, so a mutating
-  request without the header is `403` even when signed out.
+  otherwise `401 unauthorized`. The CSRF check runs before the session check,
+  so a mutating request without the header is `403` even when signed out.
 - An unknown `/api/*` path, or a known path with another method, is
   `404 not_found`.
 - `GET /healthz` (outside `/api`, never authenticated) returns `200 ok` once the
@@ -32,10 +38,11 @@ built against this page; change it first when a shape must change.
   file, which is `404` so a stale hashed asset never turns into HTML.
 
 Common error codes: `invalid_request` (400), `unauthorized` (401),
-`forbidden` (403), `not_found` (404), `import_running` (409),
-`payload_too_large` (413), `unsupported_file` (415), `rate_limited` (429, with
-`Retry-After`), `internal` (500), `downloads_unavailable` (503),
-`insufficient_storage` (507). MEGA routes add their own, listed there.
+`forbidden` (403), `host_not_allowed` (403), `not_found` (404),
+`import_running` (409), `payload_too_large` (413), `unsupported_file` (415),
+`rate_limited` (429, with `Retry-After`), `internal` (500),
+`downloads_unavailable` (503), `insufficient_storage` (507). MEGA routes add
+their own, listed there.
 
 ## Session
 

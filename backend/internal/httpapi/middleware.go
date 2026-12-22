@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,6 +89,37 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", ContentSecurityPolicy)
 		next.ServeHTTP(w, r)
 	})
+}
+
+var errHostNotAllowed = httpx.NewError(http.StatusForbidden, "host_not_allowed",
+	"While no password is set, DLTree answers only at localhost, an IP address, or an allowed host name. "+
+		"Set DLTREE_ADMIN_PASSWORD, or add this host name to DLTREE_ALLOWED_HOSTS.")
+
+// hostGuard stops DNS rebinding while no password is configured. A web page
+// whose own name is made to resolve to this server is same-origin with it, so
+// it passes csrfGuard and can read the answers; only the Host header gives it
+// away. With a password such a page has no session: the cookie belongs to the
+// name the administrator signed in at.
+func (s *server) hostGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.Sessions.Required() && !hostAllowed(r.Host, s.AllowedHosts) {
+			httpx.WriteError(w, r, errHostNotAllowed)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostAllowed reports whether host, a Host header with or without a port, is
+// a name that cannot be rebound (an IP address or a localhost name) or one of
+// the allowed names, which are in lower case.
+func hostAllowed(host string, allowed []string) bool {
+	name := strings.ToLower((&url.URL{Host: host}).Hostname())
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") || slices.Contains(allowed, name) {
+		return true
+	}
+	_, err := netip.ParseAddr(name)
+	return err == nil
 }
 
 func isSafeMethod(m string) bool {

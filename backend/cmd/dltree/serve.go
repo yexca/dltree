@@ -122,6 +122,7 @@ func serve(ctx context.Context) error {
 		UploadsDir:     cfg.UploadsDir(),
 		UploadMaxBytes: cfg.UploadMaxBytes,
 		CookieSecure:   cfg.SessionCookieSecure,
+		AllowedHosts:   cfg.AllowedHosts,
 		EnvIndexToken:  cfg.IndexToken != "",
 		Version:        buildinfo.Version,
 	})

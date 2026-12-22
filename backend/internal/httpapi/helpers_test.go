@@ -136,9 +136,14 @@ func newServer(t *testing.T, opts ...option) *testServer {
 	return ts
 }
 
-// request builds a request; mutating requests carry the CSRF header.
+// localHost is the Host header of a browser on the server's own computer.
+const localHost = "127.0.0.1:7648"
+
+// request builds a request to localHost; mutating requests carry the CSRF
+// header.
 func request(method, target string, body io.Reader) *http.Request {
 	r := httptest.NewRequest(method, target, body)
+	r.Host = localHost
 	if method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("X-DLTree-Request", "1")
 	}

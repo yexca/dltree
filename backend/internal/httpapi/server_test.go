@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,14 +105,14 @@ func TestCSRFGuard(t *testing.T) {
 	r.Header.Set("X-DLTree-Request", "0")
 	expectError(t, ts.serve(r), http.StatusForbidden, "forbidden")
 
-	for _, origin := range []string{"https://evil.example", "null", "http://example.com.evil.example", "file://example.com"} {
+	for _, origin := range []string{"https://evil.example", "null", "http://" + localHost + ".evil.example", "file://" + localHost} {
 		r = request(http.MethodPost, "/api/tokens", strings.NewReader(body))
 		r.Header.Set("Origin", origin)
 		expectError(t, ts.serve(r), http.StatusForbidden, "forbidden")
 	}
 
 	r = request(http.MethodPost, "/api/tokens", strings.NewReader(body))
-	r.Header.Set("Origin", "http://example.com") // httptest's request host
+	r.Header.Set("Origin", "http://"+localHost)
 	expectStatus(t, ts.serve(r), http.StatusCreated)
 
 	expectStatus(t, ts.do(http.MethodPost, "/api/tokens", map[string]string{"name": "No origin"}), http.StatusCreated)
@@ -127,6 +128,98 @@ func TestCSRFGuard(t *testing.T) {
 	}
 	// Reads need no header.
 	expectStatus(t, ts.do(http.MethodGet, "/api/mega/status", nil), http.StatusOK)
+}
+
+func TestHostGuardWithoutPassword(t *testing.T) {
+	ts := newServer(t, func(o *httpapi.Options) { o.AllowedHosts = []string{"dltree.example"} })
+	// send makes the request a page at http://<host> would make.
+	send := func(method, path, host string) *httptest.ResponseRecorder {
+		r := request(method, path, strings.NewReader(`{"name":"Kikoto"}`))
+		r.Host = host
+		r.Header.Set("Origin", "http://"+host)
+		return ts.serve(r)
+	}
+
+	for _, host := range []string{
+		"localhost", "localhost:7648", "LocalHost:5173", "dltree.localhost", "dltree.localhost:7648",
+		"127.0.0.1", "127.0.0.1:7648", "192.0.2.10", "192.0.2.10:7648",
+		"[::1]", "[::1]:7648", "[2001:db8::1]", "[2001:DB8::1]:7648",
+		"dltree.example", "dltree.example:7648", "DLTree.Example:443",
+	} {
+		if w := send(http.MethodGet, "/api/tokens", host); w.Code != http.StatusOK {
+			t.Errorf("read at %q = %d %s", host, w.Code, w.Body.String())
+		}
+		if w := send(http.MethodPost, "/api/tokens", host); w.Code != http.StatusCreated {
+			t.Errorf("write at %q = %d %s", host, w.Code, w.Body.String())
+		}
+	}
+
+	hits := ts.megaHits
+	for _, host := range []string{
+		"", "rebind.example", "rebind.example:7648", "nas", "nas.local:7648",
+		"localhost.rebind.example", "notlocalhost", "127.0.0.1.rebind.example", "127.0.0.1.rebind.example:7648",
+		"[::1].rebind.example", "127.0.0.1:rebind.example", "sub.dltree.example", "dltree.example.rebind.example",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete} {
+			for _, path := range []string{"/api/session", "/api/tokens", "/api/mega/status", "/api/nope"} {
+				w := send(method, path, host)
+				expectError(t, w, http.StatusForbidden, "host_not_allowed")
+				msg := decode[errorResponse](t, w).Error.Message
+				if !strings.Contains(msg, "DLTREE_ADMIN_PASSWORD") || !strings.Contains(msg, "DLTREE_ALLOWED_HOSTS") {
+					t.Fatalf("message = %q", msg)
+				}
+				if host != "" && strings.Contains(w.Body.String(), host) {
+					t.Fatalf("message repeats the host %q: %s", host, w.Body.String())
+				}
+			}
+		}
+	}
+	if ts.megaHits != hits {
+		t.Fatal("MEGA handler reached under a refused host")
+	}
+
+	// The CSRF check still applies under an accepted host.
+	r := request(http.MethodPost, "/api/tokens", strings.NewReader(`{"name":"Kikoto"}`))
+	r.Header.Set("Origin", "http://rebind.example")
+	expectError(t, ts.serve(r), http.StatusForbidden, "forbidden")
+}
+
+func TestHostGuardIsOffWithPassword(t *testing.T) {
+	ts := newServer(t, withPassword("example-password"))
+	send := func(method, path, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		r := request(method, path, strings.NewReader(body))
+		r.Host = "nas.example:7648"
+		r.Header.Set("Origin", "http://nas.example:7648")
+		return ts.serve(r, cookies...)
+	}
+	expectStatus(t, send(http.MethodGet, "/api/session", ""), http.StatusOK)
+	expectError(t, send(http.MethodGet, "/api/tokens", ""), http.StatusUnauthorized, "unauthorized")
+	expectError(t, send(http.MethodPost, "/api/tokens", `{"name":"Kikoto"}`), http.StatusUnauthorized, "unauthorized")
+
+	w := send(http.MethodPost, "/api/session", `{"password":"example-password"}`)
+	expectStatus(t, w, http.StatusNoContent)
+	c := sessionCookie(w)
+	expectStatus(t, send(http.MethodGet, "/api/tokens", "", c), http.StatusOK)
+	expectStatus(t, send(http.MethodPost, "/api/tokens", `{"name":"Kikoto"}`, c), http.StatusCreated)
+}
+
+func TestHostGuardCoversOnlyTheAdminAPI(t *testing.T) {
+	dir := staticTempDir(t)
+	os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>DLTree</title>"), 0o644)
+	ts := newServer(t, func(o *httpapi.Options) { o.StaticDir = dir })
+	for _, host := range []string{"dltree:7648", "nas.example"} {
+		for _, path := range []string{"/work-index/v1/health", "/work-index/v1/entries", "/healthz", "/", "/works"} {
+			r := request(http.MethodGet, path, nil)
+			r.Host = host
+			if w := ts.serve(r); w.Code != http.StatusOK {
+				t.Errorf("GET %s at %q = %d %s", path, host, w.Code, w.Body.String())
+			}
+		}
+		r := request(http.MethodPost, "/work-index/v1/lookup", strings.NewReader(`{}`))
+		r.Host = host
+		r.Header.Del("X-DLTree-Request")
+		expectStatus(t, ts.serve(r), http.StatusOK)
+	}
 }
 
 // staticTempDir is t.TempDir with a best-effort removal: the server keeps
