@@ -49,12 +49,13 @@ only the runtime stage differs per target platform.
 ## Continuous Integration
 
 `.github/workflows/ci.yml` runs on every pull request, on every push to
-`main`, and as part of a [release](#releases). Its four jobs run in parallel on
+`main`, and as part of a [release](#releases). Its five jobs run in parallel on
 `ubuntu-24.04`:
 
 | Job | Runs | Cached |
 | --- | --- | --- |
 | Sensitive data | `make sensitive-check`, `make sensitive-check-history` | nothing |
+| Docs and commits | `make docs-check`: links in Markdown and `docs/` paths in code comments lead to a file and heading that exist; `make commits-check`: the [commit format](#commit-format) | nothing |
 | Backend | `make backend-check` | Go modules and build cache, by `backend/go.sum` |
 | Frontend | `make frontend-install`, `make frontend-check`, `make frontend-build` | npm downloads, by `frontend/package-lock.json` |
 | Image | `make smoke`, which builds the image | layers of the final image, by `Dockerfile` and week |
@@ -71,6 +72,63 @@ only the runtime stage differs per target platform.
   the speed of a shared runner varies too much for a failure to mean something.
   Run `make backend-test-full` by hand when a change touches the importer or
   the work queries.
+
+## Commits And Merges
+
+### Commit Format
+
+```text
+<action>(<scope>): <description>
+```
+
+| Action | For |
+| --- | --- |
+| `feat`, `fix`, `perf` | A change in behavior: new, corrected, or faster |
+| `refactor` | Code that behaves as before |
+| `docs`, `test`, `ci` | Only documentation, tests, or workflows |
+| `chore` | Dependencies, release preparation, and other upkeep |
+| `revert` | Undoing an earlier commit |
+| `merge` | A merge commit, and only that |
+
+The scope is required: the area in lower case, such as a backend package or a
+page (`importer`, `downloads`, `works`, `settings`), or `deps`, `agents`,
+`release`. The description says what the commit does; the body says why.
+
+```text
+feat(downloads): retry failed items together
+fix(importer): keep temporary files in the cache directory
+chore(release): prepare v0.2.0
+merge(mega): integrate the native Windows guard
+```
+
+`make commits-check` refuses any other subject, on every commit whose tree
+holds the check, so older commits stay as they are. The optional `commit-msg`
+hook refuses one before it is committed; the
+[hook setting](#sensitive-data-check) turns it on.
+
+### Merging Into Main
+
+A branch reaches `main` as one squash commit, or through a merge commit when
+its history is worth keeping. Judge the branch as a whole:
+
+- **Keep the history** when every commit is a self-contained step that passes
+  validation alone, and the steps are worth reading, reverting, or bisecting
+  apart: a migration and then the behavior that needs it, or independent fixes
+  delivered together. Use `git merge --no-ff`, with the subject
+  `merge(<scope>): integrate <summary>`.
+- **Squash** everything else: a single commit, one logical change, or commits
+  that record how the work went, such as work in progress, review fixes, and
+  reverts of the branch's own attempts. Use `git merge --squash`; the one
+  commit describes the whole change and sums up its parts in the body.
+
+Merges from `main` into the branch are no reason to keep a history. When only
+some commits are steps of their own and the rest cannot be folded into them,
+squash.
+
+Before either merge, bring the branch up to date with `main` and validate it.
+A squashed branch is not an ancestor of `main`: check that
+`git diff main <branch>` is empty before deleting it. On GitHub, the title of a
+squash or merge commit follows the same format.
 
 ## Releases
 
@@ -127,14 +185,15 @@ It never shows the matched text, because CI logs may be public. The check does
 not recognize real titles, circles, work codes, or email addresses, nor data
 inside other archives, so review still has to.
 
-The pre-commit hook is optional. Enable it once per clone, for all its
-worktrees:
+The hooks in `.githooks/` are optional: `pre-commit` runs this check, and
+`commit-msg` the one of the [commit format](#commit-format). Enable both once
+per clone, for all its worktrees:
 
 ```bash
 git config core.hooksPath .githooks
 ```
 
-`git config --unset core.hooksPath` turns it off.
+`git config --unset core.hooksPath` turns them off.
 
 When the history check finds something real, treat it as leaked: revoke the
 MEGA link, session, or password first. Deleting the file in a new commit

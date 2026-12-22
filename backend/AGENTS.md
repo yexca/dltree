@@ -7,27 +7,39 @@ section a change needs; the table at the end lists them.
 
     cmd -> httpapi -> (works, jobs, auth, mega, workindex, importer, downloads) -> (store, httpx, tokens, config)
 
-- A domain package never imports `internal/httpapi`.
-- `internal/downloads` runs MEGAcmd through its own interface and never
-  imports `internal/mega`; `cmd/dltree/serve.go` wires them, so each side is
-  tested with a fake of the other.
-- `internal/archtest` enforces these rules in `make backend-check`. A new
-  package needs a row in its `layers` table.
-- SQL lives in the domain package that owns the table, not in handlers.
-- Details: [Repository Layout](../docs/design/overview.md#repository-layout).
+`internal/archtest` enforces this. A new package needs a row in its `layers`
+table and a place above. `internal/downloads` and `internal/mega` never import each other;
+`cmd/dltree/serve.go` wires them
+([Repository Layout](../docs/design/overview.md#repository-layout)).
+
+## One Place For Each
+
+`internal/archtest` refuses these anywhere else, tests aside:
+
+| What | Where |
+| --- | --- |
+| SQL | The domain package that owns the table, never `internal/httpapi` or `cmd/` |
+| Starting a process | `Client.command` in `internal/mega`, which refuses on [native Windows](../docs/design/deployment.md#native-windows) |
+| Reading the environment | `internal/config` |
+| Time text (RFC 3339 UTC) | `store.Now`, `store.Timestamp`, `store.ParseTimestamp` |
+| Error responses | `httpx.WriteError` |
+
+A source file stays under 800 lines. Not checked, but the same idea:
+
+- A validation error becomes a 400 with `httpx.BadRequestFrom(err)`.
+- Nullable columns become JSON pointers with `store.StringPtr` and
+  `store.Int64Ptr`.
 
 ## Writes and Data
 
 - All writes go through `store.DB.Write` (one connection). An import holds it
-  while it applies its rows, up to a minute on a slow disk: request paths never wait on a write they can skip, and
-  best-effort writes (session refresh, token `last_used_at`) run with a short
-  timeout off the request path. A background write that must not be lost begins
-  with `store.DB.BeginWrite`, which also waits for an import in another process.
-- A schema change is a new numbered file in `migrations/`; never edit one that
-  has been merged.
-- Times are RFC 3339 UTC text (`store.Now`, `store.Timestamp`). Nullable
-  columns become JSON pointers with `store.StringPtr` and `store.Int64Ptr`.
-- A validation error becomes a 400 with `httpx.BadRequestFrom(err)`.
+  while it applies its rows, up to a minute on a slow disk: request paths never
+  wait on a write they can skip, and best-effort writes (session refresh, token
+  `last_used_at`) run with a short timeout off the request path. A background
+  write that must not be lost begins with `store.DB.BeginWrite`, which also
+  waits for an import in another process.
+- A schema change is a new numbered file in `migrations/` with its pin in
+  `migrations_test.go`. A file on `main` never changes.
 
 ## Go
 
@@ -39,10 +51,15 @@ section a change needs; the table at the end lists them.
   case is a new scenario in that fake, not a second fake. Tests never call a
   real MEGA account or an installed MEGAcmd: a test that starts the server
   sets its MEGAcmd directory or `PATH`.
-- Every `mega-*` process starts from `Client.command` in `internal/mega`, which
-  refuses on [native Windows](../docs/design/deployment.md#native-windows).
-- Slow performance tests check `testing.Short()` and skip; they run under
-  `make backend-test-full`.
+- Slow performance tests check `testing.Short()` and skip.
+
+## Code To Copy
+
+| New | Copy |
+| --- | --- |
+| Endpoint that writes | `createToken`, `deleteToken` in [`handlers.go`](internal/httpapi/handlers.go) |
+| Paged list | `listImports` in [`imports.go`](internal/httpapi/imports.go), `ListImports` in [`works/imports.go`](internal/works/imports.go) |
+| Route test | [`routes_test.go`](internal/httpapi/routes_test.go), with rows from `workstest` |
 
 ## Which Page To Open
 

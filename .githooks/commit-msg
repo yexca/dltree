@@ -1,0 +1,6 @@
+#!/bin/sh
+# Optional: refuses a commit message without the "<action>(<scope>): " format.
+# Enable it in this clone with
+#   git config core.hooksPath .githooks
+# See docs/design/deployment.md#commit-format.
+exec node "$(dirname "$0")/../scripts/check-commits.mjs" --message "$1"
