@@ -165,11 +165,7 @@ function SummaryCard({ download }: { download: Download }) {
           <DetailItem label={t("downloadDetail.started")}>{formatDateTime(download.startedAt, lng)}</DetailItem>
           <DetailItem label={t("downloadDetail.finished")}>{formatDateTime(download.finishedAt, lng)}</DetailItem>
           <DetailItem label={t("downloadDetail.duration")}>
-            <span className="tabular">
-              {download.finishedAt
-                ? formatDuration(download.startedAt ?? download.createdAt, download.finishedAt)
-                : "—"}
-            </span>
+            <span className="tabular">{formatDuration(download.startedAt, download.finishedAt)}</span>
           </DetailItem>
           <DetailItem label={t("downloadDetail.size")}>
             <span className="tabular">{formatBytes(download.totalBytes, lng)}</span>

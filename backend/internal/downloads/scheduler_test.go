@@ -509,6 +509,50 @@ func TestRetryFailedAndSpaceCheck(t *testing.T) {
 	}
 }
 
+// A download's start time is that of its last run, so its duration leaves out
+// the time it lay finished before a retry.
+func TestRetryStartTime(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	const old = "2026-01-01T00:00:00Z"
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.zip", 10), link(1, "b.zip", 10)}})
+	h.fake.SetResult(url("a.zip"), downloads.GetResult{ExitCode: 1, Problem: downloads.ProblemFailed, Message: "error"})
+	h.fake.Block(url("b.zip"))
+	id := h.createOne("RJ01000001")
+	h.start()
+	if !h.fake.WaitFor(func() bool { d := h.get(id); return d.Counts.Failed == 1 && d.Counts.Running == 1 }) {
+		t.Fatalf("download = %+v", h.get(id))
+	}
+	h.exec(`UPDATE downloads SET started_at = ? WHERE id = ?`, old, id)
+
+	// Retried while another item runs, the run goes on.
+	if _, err := h.q.Retry(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.get(id); deref(d.StartedAt) != old {
+		t.Fatalf("started = %v after a retry while running, want %s", deref(d.StartedAt), old)
+	}
+	h.fake.Unblock(url("b.zip"))
+	h.waitStatus(id, downloads.StatusFailed)
+	h.waitIdle()
+
+	// Retried after it finished, it has not started until an item does.
+	if _, err := h.q.SetPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	h.fake.SetResult(url("a.zip"), downloads.GetResult{})
+	d, err := h.q.Retry(ctx, id)
+	if err != nil || d.StartedAt != nil || d.FinishedAt != nil {
+		t.Fatalf("retried = %+v, %v; want no start or finish time", d.Summary, err)
+	}
+	if _, err := h.q.SetPaused(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.waitStatus(id, downloads.StatusCompleted); d.StartedAt == nil || *d.StartedAt == old {
+		t.Fatalf("started = %v, want the retry's start", deref(d.StartedAt))
+	}
+}
+
 func TestMoveIntoPlace(t *testing.T) {
 	h := newHarness(t)
 	h.setSetting(downloads.KeyFolderTemplate, "{circle}/{code}")

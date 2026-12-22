@@ -523,6 +523,8 @@ export function retryDownload(state: MockState, id: number) {
       outcome: "ok",
     });
   }
+  // A finished download starts a new run; one that is still active goes on.
+  if (download.finishedAt) download.startedAt = null;
   recompute(download, Date.now());
   return download;
 }

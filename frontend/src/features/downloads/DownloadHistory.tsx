@@ -145,7 +145,7 @@ export function DownloadHistory({ refreshKey }: { refreshKey: number }) {
                           {formatBytes(item.totalBytes, lng)}
                         </td>
                         <td className={cn("px-3 py-2.5 text-right tabular", col.duration)}>
-                          {formatDuration(item.startedAt ?? item.createdAt, item.finishedAt)}
+                          {formatDuration(item.startedAt, item.finishedAt)}
                         </td>
                       </tr>
                     ))

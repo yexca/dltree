@@ -205,7 +205,8 @@ to `/sign-in` and back to the page afterwards.
   first refusal. Five show until the list is opened.
 - History table (`view=history`, paged), with a result filter (`status`):
   finished (relative), code, title, status badge, files (`completed / total`),
-  size, duration. A row opens `/downloads/:id`.
+  size, duration (from `startedAt`; a dash when nothing started). A row opens
+  `/downloads/:id`.
 - Download detail: the summary (work as a link to `/works?work=<code>`,
   folder, times, counts) and the items table (position, file name, size,
   status, attempts, error code, message cut to one line and expandable).
