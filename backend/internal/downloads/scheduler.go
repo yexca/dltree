@@ -52,8 +52,8 @@ func (ri *runningItem) stop(r stopReason) {
 	}
 }
 
-// writeTimeout bounds the scheduler's own writes, which wait for the writer
-// an import may hold for a minute.
+// writeTimeout bounds the scheduler's own writes, which wait (BeginWrite) for
+// the writer an import in this or another process may hold for minutes.
 const writeTimeout = 3 * time.Minute
 
 // maxMessageChars bounds download_items.message.
@@ -260,7 +260,7 @@ func (q *Queue) nextQueued(ctx context.Context, exclude map[int64]bool) (candida
 func (q *Queue) failLinkRemoved(c candidate) error {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	tx, err := q.db.Write.BeginTx(ctx, nil)
+	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -553,7 +553,7 @@ func (q *Queue) sampleLoop(ri *runningItem, stop <-chan struct{}) {
 func (q *Queue) markRunning(ri *runningItem) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	tx, err := q.db.Write.BeginTx(ctx, nil)
+	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -583,7 +583,7 @@ func (q *Queue) markRunning(ri *runningItem) (bool, error) {
 func (q *Queue) finish(ri *runningItem, out outcome) error {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	tx, err := q.db.Write.BeginTx(ctx, nil)
+	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}

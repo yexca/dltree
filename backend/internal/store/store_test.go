@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOpenAppliesMigrationsOnceAndReadPoolIsQueryOnly(t *testing.T) {
@@ -39,5 +41,48 @@ func TestOpenAppliesMigrationsOnceAndReadPoolIsQueryOnly(t *testing.T) {
 	}
 	if again != count {
 		t.Fatalf("migrations applied twice: %d then %d", count, again)
+	}
+}
+
+// A CLI import writes from another process: a second DB on the same file.
+func TestBeginWriteWaitsForAnotherProcess(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "dltree.db")
+	db, err := Open(ctx, path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	other, err := Open(ctx, path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := db.Write.Exec(`PRAGMA busy_timeout = 10`); err != nil {
+		t.Fatal(err)
+	}
+	held, err := other.Write.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback()
+
+	if _, err := db.Write.BeginTx(ctx, nil); !isBusy(err) {
+		t.Fatalf("BeginTx past the busy timeout = %v, want SQLITE_BUSY", err)
+	}
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := db.BeginWrite(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("BeginWrite past its deadline = %v", err)
+	}
+
+	release := time.AfterFunc(200*time.Millisecond, func() { held.Rollback() })
+	defer release.Stop()
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatalf("BeginWrite after the other writer ended = %v", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 }

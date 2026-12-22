@@ -462,7 +462,7 @@ func (q *Queue) setPause(ctx context.Context, paused bool, reason PauseReason) (
 			q.mu.Unlock()
 		}
 	}()
-	tx, err := q.db.Write.BeginTx(ctx, nil)
+	tx, err := q.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("downloads: store pause: %w", err)
 	}

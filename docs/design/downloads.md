@@ -223,8 +223,9 @@ the queue status `message`.
 
 An import holds the database writer for up to a minute. Admin requests that
 write to the queue (request, cancel, retry, pause, resume) answer
-`409 import_running` instead of waiting. The scheduler's own writes wait for
-the writer; `mega-get` runs outside any transaction.
+`409 import_running` instead of waiting. The scheduler's own writes wait up to
+3 minutes for the writer, whether the import runs in the server or in another
+process (`dltree import`); `mega-get` runs outside any transaction.
 
 ## MEGAcmd Facts To Confirm
 

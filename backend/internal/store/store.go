@@ -22,7 +22,8 @@ import (
 
 	"github.com/yexca/dltree/backend/migrations"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // registers the "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // DB is the opened database.
@@ -109,6 +110,34 @@ func Open(ctx context.Context, path string, readConns int) (*DB, error) {
 // Close closes both pools.
 func (db *DB) Close() error {
 	return errors.Join(db.Read.Close(), db.Write.Close())
+}
+
+// busyRetry is the wait between BeginWrite's attempts, after the busy timeout
+// each attempt already waited.
+const busyRetry = 100 * time.Millisecond
+
+// BeginWrite begins a write transaction, waiting for the writer until ctx
+// ends. A writer in this process holds the pool's one connection, so BeginTx
+// waits for it; one in another process (a CLI import) makes BeginTx give up
+// with SQLITE_BUSY after the busy timeout, and BeginWrite tries again.
+func (db *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
+	for {
+		tx, err := db.Write.BeginTx(ctx, nil)
+		if err == nil || !isBusy(err) {
+			return tx, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(busyRetry):
+		}
+	}
+}
+
+// isBusy reports whether err is SQLITE_BUSY or one of its extended codes.
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // Now returns the current time in the stored text form.

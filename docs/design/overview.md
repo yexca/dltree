@@ -150,9 +150,11 @@ and points the directories (downloads included) under `./.dev/`.
   match the request host. This blocks cross-site form posts even with no
   password set. Failures are `403 forbidden`.
 - Admin sessions: a random 32-byte id in the `dltree_session` cookie
-  (`HttpOnly`, `SameSite=Strict`, `Path=/`), stored only as a SHA-256 hash, 30
-  days sliding expiry. The password is compared in constant time. Sign-in
-  attempts are throttled per client address (5 a minute).
+  (`HttpOnly`, `SameSite=Strict`, `Path=/`), 30 days sliding expiry. The
+  database holds only the HMAC-SHA-256 of the password keyed with that id, so
+  changing `DLTREE_ADMIN_PASSWORD` ends every session. The password is compared
+  in constant time. Sign-in attempts are throttled per client address (5 a
+  minute).
 - The Work Index API never returns MEGA URLs, file names, or paths. Its
   `message` fields never carry tokens or paths.
 - The MEGA password is passed to `mega-login` as an argument, never logged, and

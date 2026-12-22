@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/downloads"
+	"github.com/yexca/dltree/backend/internal/store"
 	"github.com/yexca/dltree/backend/internal/works/workstest"
 )
 
@@ -632,6 +633,55 @@ func TestCompletionMarksLinks(t *testing.T) {
 	h.db.Read.QueryRow(`SELECT downloaded_link_count FROM works WHERE id = ?`, other).Scan(&count)
 	if count != 0 {
 		t.Fatalf("other work count = %d", count)
+	}
+}
+
+// A CLI import holds the writer from another process, past the busy timeout:
+// what finishes meanwhile is recorded once the import ends.
+func TestOutcomesWaitForAnotherProcess(t *testing.T) {
+	h := newHarness(t)
+	ids := seedQueue(h, 2, true)
+	h.fake.SetResult(url("w2.zip"), downloads.GetResult{ExitCode: 1, Problem: downloads.ProblemQuota})
+	h.start()
+	h.waitStarted(2)
+
+	var seq int
+	var name, path string
+	if err := h.db.Read.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Open(context.Background(), path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	h.exec(`PRAGMA busy_timeout = 10`)
+	held, err := other.Write.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback()
+
+	h.fake.Unblock(url("w1.zip"))
+	h.fake.Unblock(url("w2.zip"))
+	if !h.fake.WaitFor(func() bool { active, _ := h.fake.Active(); return active == 0 }) {
+		t.Fatal("mega-get never ended")
+	}
+	time.Sleep(200 * time.Millisecond) // several busy timeouts
+	if d := h.get(ids[0]); d.Status != downloads.StatusRunning {
+		t.Fatalf("status while the writer is held = %s", d.Status)
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	h.waitStatus(ids[0], downloads.StatusCompleted)
+	h.waitPaused(downloads.PauseMegaQuota)
+	h.waitStatus(ids[1], downloads.StatusQueued)
+	var marked int
+	h.db.Read.QueryRow(`SELECT COUNT(*) FROM download_links WHERE downloaded_at IS NOT NULL`).Scan(&marked)
+	if marked != 1 {
+		t.Fatalf("downloaded links = %d, want 1", marked)
 	}
 }
 
