@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yexca/dltree/backend/internal/store"
+	"github.com/yexca/dltree/backend/internal/works"
 )
 
 func freeAddr(t *testing.T) string {
@@ -102,6 +105,39 @@ func TestServeStartsAndStops(t *testing.T) {
 	if strings.Contains(stdout.String(), "example-password") {
 		t.Fatal("log leaks the admin password")
 	}
+}
+
+// A killed "dltree import" must not block imports until the server restarts.
+func TestSweepImportsEndsDeadImports(t *testing.T) {
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "dltree.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Write.Exec(`INSERT INTO imports(source_kind, source_name, trigger, full_sync, status, started_at)
+		VALUES ('xlsx', 'Example workbook.xlsx', 'cli', 1, 'running', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); sweepImports(ctx, db, time.Millisecond) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		running, err := works.ImportRunning(context.Background(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the dead import is still running")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
 }
 
 func TestServeRejectsArguments(t *testing.T) {

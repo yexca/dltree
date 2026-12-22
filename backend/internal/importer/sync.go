@@ -110,14 +110,21 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM works WHERE changed_revision = ?`, r.id).Scan(&st.IndexChanged); err != nil {
 		return Stats{}, fmt.Errorf("count index changes: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE imports SET status = 'completed', finished_at = ?, total_rows = ?,
 		       inserted_works = ?, updated_works = ?, unchanged_works = ?, restored_works = ?,
 		       removed_works = ?, link_sets_changed = ?, error_count = ?, index_changed = ?
-		WHERE id = ?`,
+		WHERE id = ? AND status = 'running'`,
 		store.Now(), st.TotalRows, st.Inserted, st.Updated, st.Unchanged, st.Restored,
-		st.Removed, st.LinkSetsChanged, st.Errors, st.IndexChanged, r.id); err != nil {
+		st.Removed, st.LinkSetsChanged, st.Errors, st.IndexChanged, r.id)
+	if err != nil {
 		return Stats{}, fmt.Errorf("finish import: %w", err)
+	}
+	// Never the case while importLock holds. If it did not (someone deleted
+	// its file), another import may have taken a higher revision, and clients
+	// past it would never see these changes.
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return Stats{}, fmt.Errorf("finish import: its row is no longer running (%d rows, %v)", n, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return Stats{}, fmt.Errorf("commit: %w", err)

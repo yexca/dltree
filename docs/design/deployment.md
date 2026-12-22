@@ -187,7 +187,8 @@ services:
    `DLTREE_DOWNLOADS_DIR`; a failure only makes downloads
    [unavailable](downloads.md#unavailable).
 2. Open the database and apply pending migrations.
-3. Mark `running` imports `failed` with `interrupted`, read the
+3. Mark imports whose process ended `failed` with `interrupted`
+   ([Import Lock](data-model.md#import-lock)), read the
    [voice actor credits file](data-model.md#voice-actor-credits-file), then
    bring stored [voice actors](data-model.md#voice-actors) in line with the
    split rule.
@@ -210,4 +211,5 @@ docker compose exec dltree mega-whoami
 
 `dltree import` flags: `--no-full-sync`, `--allow-large-removal`. It prints
 progress on stderr and the result summary on stdout, and exits non-zero when
-the import fails.
+the import fails. A killed import changes nothing and does not block the next
+one.

@@ -14,8 +14,8 @@ import (
 	"github.com/yexca/dltree/backend/internal/store"
 )
 
-// ErrImportRunning means another import row is still running; nothing was
-// recorded.
+// ErrImportRunning means another import is running, in this process or
+// another; nothing was recorded.
 var ErrImportRunning = errors.New("importer: another import is running")
 
 // ErrUnsupportedFile means the file is neither a workbook nor a legacy
@@ -123,8 +123,10 @@ func ResplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 	return resplitVoiceActors(ctx, db)
 }
 
-// RecoverInterrupted marks every running import failed with error code
-// "interrupted" and returns how many it changed. serve calls it at startup.
+// RecoverInterrupted marks the imports whose process ended before they did
+// failed with error code "interrupted" and returns how many it changed. An
+// import that is still running, in any process, is left alone. serve calls it
+// at startup and while it runs, import at startup.
 func RecoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
 	return recoverInterrupted(ctx, db)
 }

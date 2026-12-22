@@ -264,12 +264,11 @@ it takes a new revision by inserting a completed `imports` row (source name
    a legacy database; anything else returns `ErrUnsupportedFile` and records
    nothing (the upload handler sniffs first and answers `415`). Hash and size
    it.
-2. In one short transaction, refuse with `ErrImportRunning` if any `imports`
-   row is `running`; otherwise insert this import as `running` and commit. From
-   here on, every outcome ends the row as `completed` or `failed`. Before that
-   transaction, `Run` also refuses at once when an import already runs on the
-   same `*store.DB` in this process, or when the read pool sees a `running`
-   row, so a second import never waits for the writer an import holds.
+2. Take the [import lock](#import-lock), or refuse at once with
+   `ErrImportRunning`; a second import never waits for the first. Mark rows
+   that dead imports left `running` as `failed`, then insert this import as
+   `running`. From here on, every outcome ends the row as `completed` or
+   `failed`, and the lock is released after that.
    The first progress report (phase `reading`) carries the new import id.
 3. Open the source and check its headers or schema. Failure ends the import as
    `failed` with `unreadable_file` or `missing_columns`.
@@ -317,18 +316,42 @@ it takes a new revision by inserting a completed `imports` row (source name
    `index_changed` (works whose `changed_revision` is this import), and
    `finished_at`. Commit. The commit of a large import takes seconds (it
    writes the transaction to the WAL and checkpoints it), so `finished_at` is
-   set again right after it, best effort.
+   set again right after it, best effort. An import whose row is no longer
+   `running` fails here instead and changes nothing.
 7. Any error after step 2: roll back, then set `status = failed`, `error_code`,
    `message`, `finished_at`, with counts left at zero.
 
 Error codes on `imports.error_code`: `unreadable_file`, `missing_columns`,
-`empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`. When `serve` starts, it marks every `running` row `failed` with
-`interrupted`.
+`empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`.
 
 Row error types: `missing_work_code`, `duplicate_work_code`,
 `invalid_sale_date_format`, `invalid_size`, `invalid_mega_json`,
 `invalid_mega_group`, `invalid_mega_link_item`. `raw_value` is cut to 2,000
 characters.
+
+### Import Lock
+
+An import can run in the server or in a `dltree import` process, and either can
+be killed at any point, which leaves its row `running`. To tell a dead import
+from a live one, an import holds an exclusive lock from before its row exists
+until the row has its final status. Whoever gets the lock knows that every row
+still `running` is dead, and marks it `failed` with `interrupted`:
+
+- every import, before it inserts its own row;
+- `serve` and `dltree import` when they start;
+- `serve` every 15 seconds while a row is `running`, so the API stops answering
+  `import_running` soon after an import is killed.
+
+While the lock is held they leave the rows alone.
+
+The lock is SQLite's file lock, held by an open exclusive transaction on an
+empty database beside the real one, `<database>-import-lock`
+(`store.DB.TryLock`). The operating system drops it when the process ends,
+also on a kill or a container restart, and it works wherever the database file
+itself does. A process id would not survive a container restart, and a
+heartbeat would take a slow or suspended import for a dead one; an import could
+not write one anyway while its own transaction holds the writer. Do not delete
+the file while DLTree runs.
 
 ## Index Revision
 

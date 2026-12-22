@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/store"
@@ -69,9 +68,12 @@ func detectKind(path string) (SourceKind, error) {
 	return "", ErrUnsupportedFile
 }
 
-// active holds the databases with an import running in this process, so a
-// second Run fails at once instead of waiting for the writer connection.
-var active sync.Map // *store.DB -> struct{}
+// importLock is the store lock an import holds from before its row exists
+// until the row has its final status. The lock ends with the process that
+// holds it, so whoever gets it knows that every row still running belongs to
+// an import whose process is gone. A time limit could not tell: an import that
+// is only slow, or on a suspended machine, would look dead too.
+const importLock = "import-lock"
 
 func run(ctx context.Context, db *store.DB, path string, opts Options, progress func(Progress)) (Result, error) {
 	if progress == nil {
@@ -92,17 +94,16 @@ func run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 		opts.Trigger = TriggerCLI
 	}
 
-	if _, busy := active.LoadOrStore(db, struct{}{}); busy {
+	unlock, ok, err := db.TryLock(ctx, importLock)
+	if err != nil {
+		return Result{}, fmt.Errorf("importer: %w", err)
+	}
+	if !ok {
 		return Result{}, ErrImportRunning
 	}
-	defer active.Delete(db)
-
-	// Another process may hold the writer for a long import; its running
-	// row is visible to readers, so refuse without waiting on the writer.
-	if running, err := countRunning(ctx, db.Read); err != nil {
-		return Result{}, fmt.Errorf("importer: check running imports: %w", err)
-	} else if running > 0 {
-		return Result{}, ErrImportRunning
+	defer unlock()
+	if _, err := endInterrupted(ctx, db); err != nil {
+		return Result{}, err
 	}
 	threshold, err := removalThreshold(ctx, db, opts)
 	if err != nil {
@@ -167,19 +168,9 @@ func removalThreshold(ctx context.Context, db *store.DB, opts Options) (int, err
 	return n, nil
 }
 
-// createImport inserts the running imports row in one short transaction.
+// createImport inserts the running imports row.
 func createImport(ctx context.Context, db *store.DB, kind SourceKind, opts Options, size int64, sum string) (int64, error) {
-	tx, err := db.Write.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("importer: begin: %w", err)
-	}
-	defer tx.Rollback()
-	if running, err := countRunning(ctx, tx); err != nil {
-		return 0, fmt.Errorf("importer: check running imports: %w", err)
-	} else if running > 0 {
-		return 0, ErrImportRunning
-	}
-	res, err := tx.ExecContext(ctx, `
+	res, err := db.Write.ExecContext(ctx, `
 		INSERT INTO imports(source_kind, source_name, source_size, source_sha256, trigger,
 		                    full_sync, allow_large_removal, status, started_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
@@ -190,9 +181,6 @@ func createImport(ctx context.Context, db *store.DB, kind SourceKind, opts Optio
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, fmt.Errorf("importer: create import: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("importer: create import: %w", err)
 	}
 	return id, nil
@@ -264,17 +252,31 @@ func (r *importRun) fail(ctx context.Context, err error) Result {
 	defer cancel()
 	if _, werr := r.db.Write.ExecContext(wctx, `
 		UPDATE imports SET status = 'failed', error_code = ?, message = ?, finished_at = ?
-		WHERE id = ?`, code, msg, store.Now(), r.id); werr != nil {
+		WHERE id = ? AND status = 'running'`, code, msg, store.Now(), r.id); werr != nil {
 		slog.Error("record failed import", "import_id", r.id, "err", werr)
 	}
 	return Result{ImportID: r.id, Status: "failed", ErrorCode: code, Message: msg}
 }
 
 func recoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
+	unlock, ok, err := db.TryLock(ctx, importLock)
+	if err != nil {
+		return 0, fmt.Errorf("importer: %w", err)
+	}
+	if !ok {
+		return 0, nil // the running import is alive
+	}
+	defer unlock()
+	return endInterrupted(ctx, db)
+}
+
+// endInterrupted marks every running import failed. The caller holds
+// importLock.
+func endInterrupted(ctx context.Context, db *store.DB) (int, error) {
 	res, err := db.Write.ExecContext(ctx, `
 		UPDATE imports SET status = 'failed', error_code = ?, message = ?, finished_at = ?
 		WHERE status = 'running'`,
-		codeInterrupted, "the server stopped before the import finished", store.Now())
+		codeInterrupted, "the import's process stopped before it finished", store.Now())
 	if err != nil {
 		return 0, fmt.Errorf("importer: recover interrupted imports: %w", err)
 	}

@@ -738,27 +738,6 @@ func TestConcurrentRunGetsErrImportRunning(t *testing.T) {
 	}
 }
 
-func TestRunningRowBlocksAndRecoverInterrupted(t *testing.T) {
-	db := openTestDB(t)
-	if _, err := db.Write.Exec(`INSERT INTO imports(source_kind, source_name, trigger, full_sync, status, started_at)
-		VALUES ('xlsx', 'other.xlsx', 'web', 1, 'running', '2026-01-01T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	path := writeWorkbook(t, []testRow{work("RJ01000001")})
-	if _, err := Run(context.Background(), db, path, fullSync(), nil); !errors.Is(err, ErrImportRunning) {
-		t.Fatalf("err = %v", err)
-	}
-	n, err := RecoverInterrupted(context.Background(), db)
-	if err != nil || n != 1 {
-		t.Fatalf("recover = %d, %v", n, err)
-	}
-	assertImportRow(t, db, 1, "failed", "interrupted")
-	if n, _ := RecoverInterrupted(context.Background(), db); n != 0 {
-		t.Fatalf("second recover changed %d", n)
-	}
-	mustImport(t, db, path, fullSync())
-}
-
 // A read that fails partway must fail the import: taking it for a complete
 // one would, for example, rewrite the link set of every work not yet read.
 func TestLoadReportsAReadThatStopsPartway(t *testing.T) {
