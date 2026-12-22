@@ -8,9 +8,7 @@ Multi-stage `Dockerfile` at the repository root. The two build stages run on
 the build host's platform (`--platform=$BUILDPLATFORM`) and cross-compile, so
 only the runtime stage differs per target platform.
 
-1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`). When
-   `frontend/package.json` does not exist the stage leaves an empty `dist/`,
-   so the image builds without the web UI.
+1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`).
 2. `golang:1.27-bookworm` builds `backend/cmd/dltree` with `CGO_ENABLED=0`,
    `-trimpath`, and `-ldflags "-s -w -X .../internal/buildinfo.Version=$(cat VERSION)"`.
 3. `debian:bookworm-slim` runtime: `ca-certificates`, `tini`, and `megacmd`
@@ -137,6 +135,7 @@ services:
       TZ: ${TZ:-UTC}
       DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
       DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
+      DLTREE_SESSION_COOKIE_SECURE: ${DLTREE_SESSION_COOKIE_SECURE:-false}
       DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
     volumes:
       - ./config:/config
