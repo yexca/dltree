@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -24,7 +25,11 @@ const (
 // so this is only a guard).
 const waitDelay = 2 * time.Second
 
+const msgUnsupported = "MEGA is not supported on native Windows. Run DLTree in Docker or on Linux."
+
 var (
+	// errUnsupported means DLTree runs no mega-* command on this platform.
+	errUnsupported = errors.New("mega: " + msgUnsupported)
 	// errNotInstalled means the mega-* command does not resolve.
 	errNotInstalled = errors.New("mega: command not installed")
 	// errTimeout means the command ran past Config.Timeout and was killed.
@@ -49,60 +54,88 @@ func (r result) text() string {
 	return r.Stdout + "\n" + r.Stderr
 }
 
+// Unsupported says, in words for a client, why DLTree runs no mega-* command
+// on this platform; it is empty where it does.
+//
+// On Windows the commands are .bat files, so cmd.exe runs them and interprets
+// characters such as & and > in their arguments: a link from a workbook or a
+// MEGA password could run anything.
+func Unsupported() string {
+	if runtime.GOOS == "windows" {
+		return msgUnsupported
+	}
+	return ""
+}
+
 // resolve returns the absolute path of mega-<name>, looked up in
-// Config.CommandDir or, when that is empty, in PATH.
-func (c *Client) resolve(name string) (string, bool) {
+// Config.CommandDir or, when that is empty, in PATH. It fails with
+// errUnsupported or errNotInstalled.
+func (c *Client) resolve(name string) (string, error) {
+	if Unsupported() != "" {
+		return "", errUnsupported
+	}
 	file := "mega-" + name
 	if c.cfg.CommandDir != "" {
 		p := filepath.Join(c.cfg.CommandDir, file)
 		fi, err := os.Stat(p)
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
-			return "", false
+			return "", errNotInstalled
 		}
 		if abs, err := filepath.Abs(p); err == nil {
 			p = abs
 		}
-		return p, true
+		return p, nil
 	}
 	p, err := exec.LookPath(file)
 	if err != nil {
-		return "", false
+		return "", errNotInstalled
 	}
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	return p, true
+	return p, nil
 }
 
-// run executes mega-<name> with args as an argument list (never through a
-// shell), with stdin empty and Config.Timeout as the limit. Arguments are
-// never logged: mega-login carries the password.
+// command prepares mega-<name> with args as an argument list (never through
+// a shell) in a process group of its own; canceling ctx kills the group. Every
+// mega-* process starts from here, so none runs where resolve refuses it. The
+// caller sets the output. Errors are resolve's.
+func (c *Client) command(ctx context.Context, name string, args ...string) (*exec.Cmd, error) {
+	path, err := c.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.WaitDelay = waitDelay
+	ownProcessGroup(cmd)
+	return cmd, nil
+}
+
+// run executes mega-<name> with args, with stdin empty and Config.Timeout as
+// the limit. Arguments are never logged: mega-login carries the password.
 //
 // A non-zero exit is not an error; the caller reads result.ExitCode.
-// Errors: errNotInstalled, errTimeout, the caller's context error, or a
-// failure to start the command.
+// Errors: errUnsupported, errNotInstalled, errTimeout, the caller's context
+// error, or a failure to start the command.
 func (c *Client) run(ctx context.Context, name string, args ...string) (result, error) {
 	return c.runWithCap(ctx, outputCap, name, args...)
 }
 
 func (c *Client) runWithCap(ctx context.Context, limit int, name string, args ...string) (result, error) {
-	path, ok := c.resolve(name)
-	if !ok {
-		return result{}, errNotInstalled
-	}
 	runCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
+	cmd, err := c.command(runCtx, name, args...)
+	if err != nil {
+		return result{}, err
+	}
 
 	stdout := cappedBuffer{limit: limit}
 	stderr := cappedBuffer{limit: outputCap}
-	cmd := exec.CommandContext(runCtx, path, args...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	cmd.WaitDelay = waitDelay
-	ownProcessGroup(cmd)
 
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	res := result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: -1}
 	if cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()

@@ -37,7 +37,10 @@ section a change needs; the table at the end lists them.
 - MEGAcmd tests run against recorded outputs in `internal/mega/testdata/` and
   the one fake MEGAcmd, `testdata/fake-megacmd/`, through `newFake`. A new
   case is a new scenario in that fake, not a second fake. Tests never call a
-  real MEGA account.
+  real MEGA account or an installed MEGAcmd: a test that starts the server
+  sets its MEGAcmd directory or `PATH`.
+- Every `mega-*` process starts from `Client.command` in `internal/mega`, which
+  refuses on [native Windows](../docs/design/deployment.md#native-windows).
 - Slow performance tests check `testing.Short()` and skip; they run under
   `make backend-test-full`.
 

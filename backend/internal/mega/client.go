@@ -96,8 +96,12 @@ func (c *Client) Status(ctx context.Context, refresh bool) (Status, error) {
 // checkStatus runs the commands behind a status.
 func (c *Client) checkStatus(ctx context.Context) (Status, error) {
 	s := Status{CheckedAt: store.Timestamp(c.st.now())}
+	if reason := Unsupported(); reason != "" {
+		s.Message = &reason
+		return s, nil
+	}
 	path := func(name string) *string {
-		if p, ok := c.resolve(name); ok {
+		if p, err := c.resolve(name); err == nil {
 			return &p
 		}
 		return nil
@@ -255,6 +259,9 @@ func classifyLogin(res result, withCode bool, password, code string) *httpx.Erro
 // Logout signs out with mega-logout and returns a fresh status. A refusal
 // from MEGAcmd is reported in Status.Message.
 func (c *Client) Logout(ctx context.Context) (Status, error) {
+	if Unsupported() != "" {
+		return Status{}, c.commandError(ctx, errUnsupported) // before the queue pauses
+	}
 	if err := c.lockOp(ctx); err != nil {
 		return Status{}, err
 	}
@@ -314,18 +321,24 @@ func (c *Client) commandError(ctx context.Context, err error) error {
 		return ctx.Err()
 	case errors.Is(err, errTimeout):
 		return httpx.NewError(http.StatusGatewayTimeout, "mega_timeout", timeoutMessage(c.cfg.Timeout))
-	case errors.Is(err, errNotInstalled):
-		return httpx.NewError(http.StatusServiceUnavailable, "mega_unavailable", "MEGAcmd is not installed.")
 	default:
-		return httpx.NewError(http.StatusServiceUnavailable, "mega_unavailable", "MEGAcmd could not be started.")
+		return httpx.NewError(http.StatusServiceUnavailable, "mega_unavailable", startProblem(err))
 	}
 }
 
 // runProblem is the status message for a run error.
 func runProblem(err error, timeout time.Duration) string {
-	switch {
-	case errors.Is(err, errTimeout):
+	if errors.Is(err, errTimeout) {
 		return timeoutMessage(timeout)
+	}
+	return startProblem(err)
+}
+
+// startProblem says why a command did not start.
+func startProblem(err error) string {
+	switch {
+	case errors.Is(err, errUnsupported):
+		return msgUnsupported
 	case errors.Is(err, errNotInstalled):
 		return "MEGAcmd is not installed."
 	default:

@@ -514,8 +514,9 @@ answers.
 A missing command is `null`; `installed` is true when `whoami`, `login`, and
 `logout` all resolve. `version` is MEGAcmd's `major.minor.micro`. `version`,
 `email`, and `storage` are `null` when unknown or signed out. `message` carries
-a short readable problem, such as MEGAcmd not being installed or its server
-not answering, and is `null` otherwise.
+a short readable problem, such as MEGAcmd not being installed, its server not
+answering, or DLTree running on
+[native Windows](deployment.md#native-windows), and is `null` otherwise.
 
 ### `GET /api/mega/status`
 
@@ -534,7 +535,7 @@ Returns MegaStatus on success. Errors:
 | 400 | `mega_2fa_required` | The account needs a 2FA code and none was sent. The UI then shows the code field. |
 | 400 | `mega_login_failed` | Wrong credentials, wrong code, or another MEGAcmd refusal; `message` is MEGAcmd's text with the password removed. |
 | 409 | `mega_already_logged_in` | A session exists; sign out first. |
-| 503 | `mega_unavailable` | MEGAcmd is not installed or its server does not start. |
+| 503 | `mega_unavailable` | MEGAcmd is not installed, its server does not start, or DLTree runs on [native Windows](deployment.md#native-windows). |
 | 504 | `mega_timeout` | The command did not finish within 60 seconds. |
 
 ### `POST /api/mega/logout`
