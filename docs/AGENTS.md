@@ -4,7 +4,9 @@ The root [`AGENTS.md`](../AGENTS.md) invariants apply here.
 
 ## Rules
 
-- Present tense; describe the current system, not the change history.
+- Present tense; describe the current system, not the change history. The only
+  history is the release notes in `history/`, one `<tag>.md` per
+  [release](design/deployment.md#releases).
 - The pages in `design/` are the contract between the backend and the
   frontend. Change a spec page in the same commit as the code that changes
   the shape it describes.

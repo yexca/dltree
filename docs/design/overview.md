@@ -105,7 +105,7 @@ backend/
 frontend/                React + TypeScript + Vite + Tailwind SPA
 docs/design/             these design documents
 scripts/                 sensitive-data check and its tests
-.github/workflows/       continuous integration
+.github/workflows/       continuous integration and releases
 .githooks/               optional pre-commit hook
 Dockerfile, docker-compose.yml, Makefile, VERSION
 ```

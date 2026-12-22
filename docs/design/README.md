@@ -8,4 +8,4 @@
 | [Work Index API](work-index-api.md) | `/work-index/v1/*` for Kikoto |
 | [Downloads](downloads.md) | Download queue, scheduler, folder template, disk space, MEGAcmd transfers, restart |
 | [Web UI](web-ui.md) | Shell, pages, styling, frontend layout |
-| [Deployment](deployment.md) | Image, CI, sensitive-data check, compose, startup, CLI in the container |
+| [Deployment](deployment.md) | Image, CI, releases, sensitive-data check, compose, startup, CLI in the container |
