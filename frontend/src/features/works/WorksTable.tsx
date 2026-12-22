@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Pause } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -75,6 +75,7 @@ function PlainHeader({ children, className }: { children: ReactNode; className?:
 export function WorksTable({
   items,
   loading,
+  held,
   pageSize,
   sort,
   order,
@@ -87,6 +88,8 @@ export function WorksTable({
 }: {
   items: WorkListItem[] | undefined;
   loading: boolean;
+  /** The queue is paused with nothing running: queued works wait instead of downloading. */
+  held: boolean;
   pageSize: number;
   sort: WorkSort;
   order: SortOrder;
@@ -249,11 +252,21 @@ export function WorksTable({
                           work.downloadedLinkCount === 0 && !complete && "text-muted-foreground",
                         )}
                         title={
-                          work.downloadActive ? t("works.filesActive") : complete ? t("works.filesComplete") : undefined
+                          work.downloadActive
+                            ? held
+                              ? t("works.filesPaused")
+                              : t("works.filesActive")
+                            : complete
+                              ? t("works.filesComplete")
+                              : undefined
                         }
                       >
                         {work.downloadActive ? (
-                          <Spinner className="size-3.5 text-primary" />
+                          held ? (
+                            <Pause className="size-3.5 text-warning" aria-hidden="true" />
+                          ) : (
+                            <Spinner className="size-3.5 text-primary" />
+                          )
                         ) : complete ? (
                           <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                         ) : null}

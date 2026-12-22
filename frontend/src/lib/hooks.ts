@@ -130,6 +130,24 @@ export function useInterval(callback: () => void, intervalMs: number | null) {
   }, [intervalMs]);
 }
 
+/**
+ * Calls `callback` when `value` changes. Null means not known yet, so the
+ * first known value is not a change.
+ */
+export function useOnChange(value: string | number | null, callback: () => void) {
+  const callbackRef = useRef(callback);
+  useLayoutEffect(() => {
+    callbackRef.current = callback;
+  });
+  const last = useRef(value);
+  useEffect(() => {
+    if (value === null || value === last.current) return;
+    const known = last.current !== null;
+    last.current = value;
+    if (known) callbackRef.current();
+  }, [value]);
+}
+
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
     (notify: () => void) => {

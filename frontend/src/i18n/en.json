@@ -169,7 +169,8 @@
     },
     "filesOf": "{{done}} / {{total}}",
     "filesComplete": "Every file downloaded",
-    "filesActive": "Downloading",
+    "filesActive": "In the download queue",
+    "filesPaused": "Downloads paused",
     "select": {
       "label": "Selection",
       "row": "Select {{code}}",
@@ -316,6 +317,7 @@
     "status": {
       "queued": "Queued",
       "running": "Running",
+      "paused": "Paused",
       "completed": "Completed",
       "failed": "Failed",
       "canceled": "Canceled"

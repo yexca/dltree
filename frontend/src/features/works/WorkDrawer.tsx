@@ -120,7 +120,10 @@ function WorkDetailBody({
   const lng = locale();
   return (
     <div>
-      <h2 className="text-xl font-semibold leading-snug">{work.title ?? t("common.untitled")}</h2>
+      {/* Titles are Japanese: without lang, the browser picks a sans-serif for them in the serif heading. */}
+      <h2 lang={work.title ? "ja" : undefined} className="text-xl font-semibold leading-snug">
+        {work.title ?? t("common.untitled")}
+      </h2>
       {work.workType || work.deleted ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {work.workType ? <Badge>{work.workType}</Badge> : null}

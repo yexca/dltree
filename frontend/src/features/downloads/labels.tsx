@@ -68,8 +68,10 @@ export function QueueStateBadge({
 
 export function useDownloadStatusText() {
   const { t } = useTranslation();
-  return (status: DownloadStatus) => {
+  return (status: DownloadStatus | "paused") => {
     switch (status) {
+      case "paused":
+        return t("downloads.status.paused");
       case "queued":
         return t("downloads.status.queued");
       case "running":
@@ -86,8 +88,22 @@ export function useDownloadStatusText() {
   };
 }
 
-export function DownloadStatusBadge({ status, percent }: { status: DownloadStatus; percent?: string | null }) {
+export function DownloadStatusBadge({
+  status,
+  percent,
+}: {
+  /** An item's own status, or a download's from `shownDownloadStatus`. */
+  status: DownloadStatus | "paused";
+  percent?: string | null;
+}) {
   const text = useDownloadStatusText();
+  if (status === "paused")
+    return (
+      <Badge variant="secondary">
+        <Pause />
+        {text(status)}
+      </Badge>
+    );
   if (status === "running")
     return (
       <Badge variant="info" className="tabular">

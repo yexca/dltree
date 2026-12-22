@@ -15,6 +15,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 import { useQueue } from "@/features/downloads/queue";
 import { RequestDialog } from "@/features/downloads/RequestDialog";
+import { queueHeld } from "@/features/downloads/state";
 import { Pager } from "@/features/works/Pager";
 import { FOCUS_SEARCH_EVENT, takeSearchFocusRequest } from "@/features/works/searchFocus";
 import {
@@ -358,6 +359,7 @@ export function WorksPage() {
                   <WorksTable
                     items={list.data?.items}
                     loading={list.loading}
+                    held={queueHeld(queue.status)}
                     pageSize={state.pageSize}
                     sort={state.sort}
                     order={state.order}

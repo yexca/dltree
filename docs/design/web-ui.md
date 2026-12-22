@@ -94,12 +94,15 @@ to `/sign-in` and back to the page afterwards.
 - MEGA card: a status badge (Signed in as …, Signed out, MEGAcmd missing) and a
   link to `/mega`. Loads `GET /api/mega/status` on its own, so a slow MEGAcmd
   never holds the page.
-- Downloads card: the queue state (Running, Paused with its reason, Idle),
-  the running and queued item counts, downloaded files out of all files that
-  are not `.par2` files, and a link to `/downloads`.
+- Downloads card: the queue state (Running, Paused with its reason, Idle,
+  Unavailable) and the running and queued item counts, live from the shell's
+  queue poll; downloaded files out of all files that are not `.par2` files;
+  and a link to `/downloads`.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
   a copy button, and access state: Open, or "Token required (n tokens)", linking
   to Settings.
+- `GET /api/overview` loads again when the shell's polls show that an import
+  started or finished, or that the running or queued item count changed.
 
 ### Works
 
@@ -113,9 +116,9 @@ to `/sign-in` and back to the page afterwards.
   "circle · voice actors", Type, Sale date, Size, Files, Updated. Files shows
   `downloaded / total`, counting files that are not `.par2` files
   (`downloadedLinkCount` out of `linkCount - par2LinkCount`), with a check
-  icon when complete and a spinner while `downloadActive`. Removed works are
-  muted with a Removed badge. Long text
-  truncates with a title tooltip. Header cells sort.
+  icon when complete. While `downloadActive` it shows a spinner, or a pause
+  icon when the queue is paused and nothing runs. Removed works are muted with
+  a Removed badge. Long text truncates with a title tooltip. Header cells sort.
 - Selection: the checkbox column and a header checkbox for the page. The
   selection is a set of codes kept in memory across pages and filters (not in
   the URL), at most 500. While it is not empty, a bar above the table shows
@@ -135,7 +138,8 @@ to `/sign-in` and back to the page afterwards.
 - Selecting a row sets `work=<code>` and opens the detail drawer: a 30rem panel
   beside the table on wide screens, a full-height sheet on narrow ones; Esc and
   the close button clear `work`.
-- Drawer content: the code with a copy button; the title (serif); badges for
+- Drawer content: the code with a copy button; the title (serif, marked
+  `lang="ja"` so Japanese text gets a serif font too); badges for
   type and Removed; a definition list (circle and each voice actor are buttons
   that set the list filter; sale date; tags; note; archive size; MP3 size;
   first and last import as links; changed revision); and Files.
@@ -188,6 +192,8 @@ to `/sign-in` and back to the page afterwards.
   muted), a progress bar of `doneBytes / totalBytes` with the file counts, and
   Cancel (with a confirm). A row expands to its items: file name, size,
   status badge, percent while running. A row's title opens `/downloads/:id`.
+  A `running` download with no running item shows Paused while the queue is
+  paused, here and on its detail page.
 - History table (`view=history`, paged): finished (relative), code, title,
   status badge, files (`completed / total`), size, duration. A row opens
   `/downloads/:id`.
@@ -247,15 +253,17 @@ frontend/src/
 - `lib/api.ts` holds typed functions for every route in the Admin API and the
   response types; pages never call `fetch` directly.
 - Page data loads with `useQuery`; a page that reloads on a timer adds
-  `useInterval`. A poll whose next wait depends on the answer (the active job,
-  the download queue, a followed import job) uses `usePolling`. Lint bans
+  `useInterval`, and one that follows a value the shell already polls reloads
+  with `useOnChange`. A poll whose next wait depends on the answer (the active
+  job, the download queue, a followed import job) uses `usePolling`. Lint bans
   `setTimeout` and `setInterval` outside `lib/hooks.ts` and a short list of
   UI timers.
 - Package manager: npm, as in Kikoto, with a committed `package-lock.json`.
   Node 24 (`.nvmrc`).
 - Tests (Vitest): the works URL-state parser and serializer, the byte and date
   formatters, the API error mapping, the works selection (page toggle, the
-  500 cap, removal after a request), and the drawer's default file selection.
+  500 cap, removal after a request), the drawer's default file selection, and
+  the download status shown while the queue is paused.
   No browser tests.
 - Dev: `npm run dev` serves on 127.0.0.1:5173 and proxies `/api` and
   `/work-index` to `127.0.0.1:7648`. `VITE_MOCK=1` turns on a dev-only mock of

@@ -13,6 +13,7 @@ import { useToast } from "@/components/ui/toast";
 import { CancelDialog } from "@/features/downloads/CancelDialog";
 import { byteFraction, DownloadStatusBadge, QueueStateBadge } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
+import { shownDownloadStatus } from "@/features/downloads/state";
 import { ProgressBar } from "@/features/imports/ProgressBar";
 import { Pager } from "@/features/works/Pager";
 import { api, type DownloadSummary, type QueueStatus } from "@/lib/api";
@@ -249,6 +250,8 @@ function ActiveRow({ download, onCancel }: { download: DownloadSummary; onCancel
   const { t } = useTranslation();
   const lng = locale();
   const [open, setOpen] = useState(false);
+  const queue = useQueue();
+  const status = shownDownloadStatus(download, queue.status);
   const fraction = byteFraction(download.doneBytes, download.totalBytes);
   const title = download.workTitle ?? t("common.untitled");
   return (
@@ -285,7 +288,7 @@ function ActiveRow({ download, onCancel }: { download: DownloadSummary; onCancel
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-7">
         <ProgressBar
-          fraction={download.status === "queued" ? 0 : fraction}
+          fraction={status === "running" ? fraction : (fraction ?? 0)}
           label={t("downloads.active.progress", { code: download.workCode })}
           className="min-w-32 flex-1"
         />
@@ -300,7 +303,7 @@ function ActiveRow({ download, onCancel }: { download: DownloadSummary; onCancel
             total: formatBytes(download.totalBytes, lng),
           })}
         </span>
-        <DownloadStatusBadge status={download.status} />
+        <DownloadStatusBadge status={status} />
       </div>
       {open ? <ActiveItems download={download} /> : null}
     </li>

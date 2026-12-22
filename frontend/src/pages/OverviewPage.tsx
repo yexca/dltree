@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useActiveJob } from "@/app/jobs";
 import { Link } from "@/app/router";
 import { BaseUrlRow } from "@/components/base-url";
 import { EmptyState, ErrorCard } from "@/components/feedback";
@@ -11,17 +12,24 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueueStateBadge } from "@/features/downloads/labels";
+import { useQueue } from "@/features/downloads/queue";
 import { ImportStatusBadge, resultCounts, useImportLabels } from "@/features/imports/labels";
 import { MegaStatusBadge } from "@/features/mega";
 import { api, type ImportSummary, type Overview } from "@/lib/api";
 import { formatBytes, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
-import { useNow, useQuery } from "@/lib/hooks";
+import { useNow, useOnChange, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 export function OverviewPage() {
   const { t } = useTranslation();
   const overview = useQuery("overview", (signal) => api.overview(signal));
   const data = overview.data;
+  // The shell already polls the import job and the queue: reload the counts
+  // when either moves, instead of polling the overview too.
+  const { active } = useActiveJob();
+  const { status: queue } = useQueue();
+  useOnChange(active?.id ?? "", overview.reload);
+  useOnChange(queue ? `${queue.running}/${queue.queued}` : null, overview.reload);
   return (
     <PageColumn>
       <PageHeader title={t("overview.title")} />
@@ -161,6 +169,9 @@ function LastImportCard({ summary }: { summary: ImportSummary | null }) {
 function DownloadsCard({ data }: { data: Overview | undefined }) {
   const { t } = useTranslation();
   const lng = locale();
+  const queue = useQueue();
+  // The queue status is live; the overview's own copy covers its first answer.
+  const status = queue.status ?? data?.downloads;
   return (
     <Card>
       <CardHeader>
@@ -168,14 +179,14 @@ function DownloadsCard({ data }: { data: Overview | undefined }) {
         <CardLink href="/downloads">{t("overview.manage")}</CardLink>
       </CardHeader>
       <CardContent className="space-y-2">
-        {data ? (
+        {data && status ? (
           <>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <QueueStateBadge status={data.downloads} />
+              <QueueStateBadge status={status} />
               <span className="text-sm text-muted-foreground tabular">
                 {t("overview.downloadsCounts", {
-                  running: formatNumber(data.downloads.running, lng),
-                  queued: formatNumber(data.downloads.queued, lng),
+                  running: formatNumber(status.running, lng),
+                  queued: formatNumber(status.queued, lng),
                 })}
               </span>
             </div>
