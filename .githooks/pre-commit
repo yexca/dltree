@@ -1,0 +1,5 @@
+#!/bin/sh
+# Optional: refuses a commit that holds real data. Enable it in this clone with
+#   git config core.hooksPath .githooks
+# See docs/design/deployment.md#sensitive-data-check.
+exec node "$(dirname "$0")/../scripts/check-sensitive.mjs"

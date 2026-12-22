@@ -4,12 +4,24 @@ GO_LDFLAGS := -X github.com/yexca/dltree/backend/internal/buildinfo.Version=$(VE
 DOCKER_IMAGE ?= dltree:local
 DEV_DIR := $(CURDIR)/.dev
 
-.PHONY: check backend-check backend-fmt backend-vet backend-test backend-test-full backend-build \
+.PHONY: check sensitive-check sensitive-check-history \
+	backend-check backend-fmt backend-vet backend-test backend-test-full backend-build \
 	frontend-install frontend-check frontend-build dev-backend dev-frontend \
 	docker-build docker-build-multiarch smoke
 
 ## Everything portable
-check: backend-check frontend-check
+check: sensitive-check backend-check frontend-check
+
+## Real data in Git (rules in scripts/check-sensitive.mjs)
+# The self-test, then every file in the index.
+sensitive-check:
+	node --test scripts/check-sensitive.test.mjs
+	node scripts/check-sensitive.mjs
+
+# Every commit reachable from REVS, e.g. REVS=--branches.
+REVS ?= HEAD
+sensitive-check-history:
+	node scripts/check-sensitive.mjs --history $(REVS)
 
 ## Backend
 backend-check: backend-fmt backend-vet backend-test
@@ -55,9 +67,11 @@ dev-frontend:
 # DOCKER_PLATFORM builds another platform, e.g. DOCKER_PLATFORM=linux/amd64.
 DOCKER_PLATFORM ?=
 DOCKER_PLATFORMS ?= linux/amd64,linux/arm64
+# More docker build options, e.g. the layer cache in CI.
+DOCKER_BUILD_FLAGS ?=
 
 docker-build:
-	docker build $(if $(DOCKER_PLATFORM),--platform $(DOCKER_PLATFORM)) -t $(DOCKER_IMAGE) .
+	docker build $(if $(DOCKER_PLATFORM),--platform $(DOCKER_PLATFORM)) $(DOCKER_BUILD_FLAGS) -t $(DOCKER_IMAGE) .
 
 # Builds every published platform into the build cache without loading it.
 docker-build-multiarch:

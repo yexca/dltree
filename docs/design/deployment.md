@@ -42,9 +42,70 @@ only the runtime stage differs per target platform.
 
 | Target | Does |
 | --- | --- |
-| `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another. |
+| `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another, and `DOCKER_BUILD_FLAGS` adds options. |
 | `make docker-build-multiarch` | `docker buildx build` for `linux/amd64,linux/arm64` into the build cache (nothing loaded or pushed). |
 | `make smoke` | Builds the image, runs it on a free `127.0.0.1` port with tmpfs `/config`, `/cache`, `/downloads`, and `/root/.megaCmd` and `DLTREE_INDEX_TOKEN` set, waits up to 60 seconds for Docker's health check, checks `GET /healthz` (`200`), `GET /api/session` (`200`), `GET /work-index/v1/health` without a token (`401`) and with it (`200`), `GET /api/downloads/queue` (`200` with `available: true`), then removes the container. It prints the container log when a check fails. |
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every pull request and on every push to
+`main`. Its four jobs run in parallel on `ubuntu-24.04`:
+
+| Job | Runs | Cached |
+| --- | --- | --- |
+| Sensitive data | `make sensitive-check`, `make sensitive-check-history` | nothing |
+| Backend | `make backend-check` | Go modules and build cache, by `backend/go.sum` |
+| Frontend | `make frontend-install`, `make frontend-check`, `make frontend-build` | npm downloads, by `frontend/package-lock.json` |
+| Image | `make smoke`, which builds the image | layers of the final image, by `Dockerfile` and week |
+
+- Go comes from `backend/go.mod` and Node from `.nvmrc`.
+- The workflow can only read the repository. It uses no secrets, publishes no
+  image, and deploys nothing. Actions are pinned to a commit, with the release
+  in a comment.
+- The image cache is a directory written by a `docker-container` builder. It
+  mostly saves the MEGAcmd install; the week in its key brings in new Debian
+  and MEGAcmd packages.
+- The performance tests stay out of CI. They compare elapsed time on 100,000
+  rows with fixed limits (150 ms for a query, 60 seconds for an import), and
+  the speed of a shared runner varies too much for a failure to mean something.
+  Run `make backend-test-full` by hand when a change touches the importer or
+  the work queries.
+
+## Sensitive-Data Check
+
+`scripts/check-sensitive.mjs` refuses real data in Git. It needs only Node and
+Git. CI and the hook run the same script:
+
+| Command | Checks |
+| --- | --- |
+| `make sensitive-check` | The script's own tests, then every file in the index: what the next commit holds, also when `.gitignore` was bypassed. |
+| `make sensitive-check-history` | Every file version and commit message reachable from `HEAD`, so a file that a later commit deletes is found too. `REVS=--branches` checks all local branches. |
+
+| Rule | Refuses |
+| --- | --- |
+| `workbook` | Excel and OpenDocument spreadsheets by name; any ZIP or OLE file by its first bytes |
+| `database` | `.db`, `.sqlite`, and `.sqlite3` files with their `-wal`, `-shm`, and `-journal` files by name; the same formats by their first bytes |
+| `env-secret` | `.env` files other than `.env.example`; `DLTREE_ADMIN_PASSWORD` or `DLTREE_INDEX_TOKEN` with a value, unless the value is a variable or starts with `example` |
+| `mega-session` | `.megaCmd/`, `config/mega/`, and MEGAcmd's `session`, configuration, log, and cache files by name; a session string in any file |
+| `mega-link` | A MEGA file or folder link, or a handle and key without the host. Accepted are links on `mega.example` and handles and keys that repeat one character (`AAAAAAAA`) or are one of the placeholders listed in the script, such as `HANDLE01` |
+
+A finding names the file, the line, the rule, and in the history the commit.
+It never shows the matched text, because CI logs may be public. The check does
+not recognize real titles, circles, work codes, or email addresses, nor data
+inside other archives, so review still has to.
+
+The pre-commit hook is optional. Enable it once per clone, for all its
+worktrees:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`git config --unset core.hooksPath` turns it off.
+
+When the history check finds something real, treat it as leaked: revoke the
+MEGA link, session, or password first. Deleting the file in a new commit
+leaves it in the history, so remove the commit before it is pushed.
 
 ## MEGAcmd
 

@@ -104,6 +104,9 @@ backend/
     archtest/            test that enforces the dependency direction below
 frontend/                React + TypeScript + Vite + Tailwind SPA
 docs/design/             these design documents
+scripts/                 sensitive-data check and its tests
+.github/workflows/       continuous integration
+.githooks/               optional pre-commit hook
 Dockerfile, docker-compose.yml, Makefile, VERSION
 ```
 
@@ -179,7 +182,8 @@ and points the directories (downloads included) under `./.dev/`.
 - Download folders come from the template only, rendered segment by segment,
   so no work field can reach outside `DLTREE_DOWNLOADS_DIR`.
 - Fixtures and docs use synthetic codes (`RJ01000001`) and reserved domains
-  (`mega.example`). Never commit a real workbook, database, or MEGA session.
+  (`mega.example`). Never commit a real workbook, database, or MEGA session;
+  the [sensitive-data check](deployment.md#sensitive-data-check) refuses them.
 
 ## Decisions
 
