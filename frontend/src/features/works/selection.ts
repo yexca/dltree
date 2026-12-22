@@ -24,6 +24,26 @@ export function toggleWork(selection: Selection, item: WorkListItem): SelectionC
   return { selection: next, capped: false };
 }
 
+/** Adds rows to the selection, in order, up to the limit. */
+export function addWorks(selection: Selection, items: Iterable<WorkListItem>): SelectionChange {
+  const next = new Map(selection);
+  for (const item of items) {
+    if (next.has(item.code)) continue;
+    if (next.size >= selectionLimit) return { selection: next, capped: true };
+    next.set(item.code, item);
+  }
+  return { selection: next, capped: false };
+}
+
+/** The server's largest page, to read every matching work in few requests. */
+export const matchingPageSize = 200;
+
+/** The pages to read to select the `total` works that match, up to the limit. */
+export function matchingPages(total: number): number[] {
+  const count = Math.ceil(Math.min(total, selectionLimit) / matchingPageSize);
+  return Array.from({ length: count }, (_, index) => index + 1);
+}
+
 export type PageSelection = "none" | "some" | "all";
 
 export function pageSelection(selection: Selection, items: readonly WorkListItem[]): PageSelection {
@@ -37,21 +57,15 @@ export function pageSelection(selection: Selection, items: readonly WorkListItem
  * page; otherwise it adds the page's other rows, in order, up to the limit.
  */
 export function togglePage(selection: Selection, items: readonly WorkListItem[]): SelectionChange {
-  const next = new Map(selection);
-  if (items.length > 0 && pageSelection(selection, items) === "all") {
-    for (const item of items) next.delete(item.code);
-    return { selection: next, capped: false };
-  }
-  let capped = false;
-  for (const item of items) {
-    if (next.has(item.code)) continue;
-    if (next.size >= selectionLimit) {
-      capped = true;
-      break;
-    }
-    next.set(item.code, item);
-  }
-  return { selection: next, capped };
+  if (items.length > 0 && pageSelection(selection, items) === "all")
+    return {
+      selection: removeCodes(
+        selection,
+        items.map((item) => item.code),
+      ),
+      capped: false,
+    };
+  return addWorks(selection, items);
 }
 
 /** Drops codes from the selection: the works a request queued leave it. */

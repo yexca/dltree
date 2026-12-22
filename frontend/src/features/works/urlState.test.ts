@@ -7,6 +7,7 @@ import {
   serializeWorksQuery,
   updateWorksState,
   worksApiQuery,
+  worksFilterKey,
   type WorksState,
 } from "./urlState";
 
@@ -141,6 +142,18 @@ describe("worksApiQuery", () => {
       pageSize: 50,
       download: "complete",
     });
+  });
+});
+
+describe("worksFilterKey", () => {
+  it("follows the filters, not the order, the page, or the open work", () => {
+    const state = { ...defaultWorksState, q: "Example" };
+    const key = worksFilterKey(state);
+    expect(worksFilterKey({ ...state, q: " Example ", sort: "size", order: "desc", page: 3, work: "RJ01000001" })).toBe(
+      key,
+    );
+    expect(worksFilterKey({ ...state, type: "Voice" })).not.toBe(key);
+    expect(worksFilterKey({ ...state, circle: "Voice" })).not.toBe(worksFilterKey({ ...state, type: "Voice" }));
   });
 });
 

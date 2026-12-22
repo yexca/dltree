@@ -117,19 +117,30 @@ to `/sign-in` and back to the page afterwards.
   `downloaded / total`, counting files that are not `.par2` files
   (`downloadedLinkCount` out of `linkCount - par2LinkCount`), with a check
   icon when complete. While `downloadActive` it shows a spinner, or a pause
-  icon when the queue is paused and nothing runs. Removed works are muted with
-  a Removed badge. Long text truncates with a title tooltip. Header cells sort.
+  icon when the queue is paused and nothing runs. Where the table is too narrow
+  for the Files column, the same text and icon are a second line under Size.
+  Removed works are muted with a Removed badge. Long text truncates with a
+  title tooltip. Header cells sort, and the header stays in view while the
+  page scrolls.
+- The list reloads by itself when the queue's running or queued count changes
+  and when an import starts or finishes (the types too). Rows dim only while
+  they answer earlier filters or an earlier page, and a failed reload keeps
+  them.
 - Selection: the checkbox column and a header checkbox for the page. The
   selection is a set of codes kept in memory across pages and filters (not in
-  the URL), at most 500. While it is not empty, a bar above the table shows
-  "n selected", Clear, and a primary Download that opens a confirm dialog:
-  works, files, and size still to download (from the selected rows' counts
-  and `linkBytes`; `.par2` files are left out, as the request leaves them
-  out, and the size of a work that has some downloaded files or `.par2` files
-  is its share by file count, marked as an estimate), the free space and pending
-  bytes from QueueStatus, and Download. The result toasts the queued count
-  and lists skipped works with their reason; queued works leave the selection.
-  A `507` or `503` shows its message in the dialog.
+  the URL), at most 500. While it is not empty, a bar floats at the bottom of
+  the list, so no row moves when it appears: a Clear icon button, "n
+  selected", and a primary Download. Once the whole page is selected and the
+  filters match more works, it also offers "Select all n" ("Select the first
+  500" past the limit), which reads the matching works in the list's order.
+- Download opens a confirm dialog: works, files, and size still to download
+  (from the selected rows' counts and `linkBytes`; `.par2` files are left out,
+  as the request leaves them out, and the size of a work that has some
+  downloaded files or `.par2` files is its share by file count, marked as an
+  estimate), the free space and pending bytes from QueueStatus, and Download.
+  The result toasts the queued count and lists skipped works with their reason;
+  queued works leave the selection. A `507` or `503` shows its message in the
+  dialog.
 - Pager: page size (25, 50, 100), previous and next, page numbers with gaps.
 - All list state lives in the URL query (`q`, `status`, `type`, `download`,
   `circle`, `voiceActor`, `sort`, `order`, `page`, `pageSize`, `work`), so
@@ -138,11 +149,12 @@ to `/sign-in` and back to the page afterwards.
 - Selecting a row sets `work=<code>` and opens the detail drawer: a 30rem panel
   beside the table on wide screens, a full-height sheet on narrow ones; Esc and
   the close button clear `work`.
-- Drawer content: the code with a copy button; the title (serif, marked
-  `lang="ja"` so Japanese text gets a serif font too); badges for
-  type and Removed; a definition list (circle and each voice actor are buttons
-  that set the list filter; sale date; tags; note; archive size; MP3 size;
-  first and last import as links; changed revision); and Files.
+- Drawer content, in order: the code with a copy button; the title (serif,
+  marked `lang="ja"` so Japanese text gets a serif font too); badges for type
+  and Removed; the circle, then the voice actors, each a button that sets the
+  list filter; Files; Details, a definition list (sale date; tags; note;
+  archive size; MP3 size; first and last import as links; changed revision);
+  and Downloads.
 - Files: the heading shows the file count, or `downloaded / total` as in the
   table once any file is downloaded. Per file a checkbox, the file name
   (mono), size, its state (a Downloaded badge with the date in a tooltip,
@@ -151,10 +163,11 @@ to `/sign-in` and back to the page afterwards.
   icon button; then the total, "Copy all links", and a primary
   "Download (size)" for the checked files. Files not yet downloaded, not in
   the queue, and not `.par2` files start checked; a `.par2` file can still be
-  checked by hand. Download sends
-  `linkIds` for the checked files without a dialog, shows the toast, and
-  refreshes the drawer, which then polls the work every 2 seconds while any of
-  its files is queued or running. Below, the work's downloads
+  checked by hand. Download sends `linkIds` for the checked files without a
+  dialog, shows the toast, and refreshes the drawer, which then polls the work
+  every 2 seconds while any of its files is queued or running. It also reloads
+  when the queue's counts change.
+- Downloads: the work's finished downloads
   (`GET /api/downloads?work=<code>&view=history`, latest 5) with status and a
   link to each.
 - Loading uses skeleton rows; an error replaces the table with a retry card

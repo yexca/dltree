@@ -8,6 +8,14 @@ export function queueHeld(queue: QueueActivity | null): boolean {
 }
 
 /**
+ * Changes whenever an item starts, finishes, or joins the queue, for pages
+ * that reload what downloads change; null before the queue's first answer.
+ */
+export function queueActivityKey(queue: Pick<QueueStatus, "running" | "queued"> | null): string | null {
+  return queue ? `${queue.running}/${queue.queued}` : null;
+}
+
+/**
  * The status to show for a download. The server keeps a partly finished
  * download `running` while its other items wait; with none of them running, it
  * is paused in a paused queue and queued in any other.

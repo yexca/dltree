@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { queueHeld, shownDownloadStatus, splitActive } from "./state";
+import { queueActivityKey, queueHeld, shownDownloadStatus, splitActive } from "./state";
 
 describe("queueHeld", () => {
   it("holds only once a paused queue has nothing running", () => {
@@ -11,6 +11,16 @@ describe("queueHeld", () => {
 
   it("does not hold before the queue's first answer", () => {
     expect(queueHeld(null)).toBe(false);
+  });
+});
+
+describe("queueActivityKey", () => {
+  it("changes when an item starts, finishes, or joins, and is null before the first answer", () => {
+    expect(queueActivityKey(null)).toBeNull();
+    const key = queueActivityKey({ running: 2, queued: 5 });
+    expect(queueActivityKey({ running: 2, queued: 5 })).toBe(key);
+    expect(queueActivityKey({ running: 2, queued: 4 })).not.toBe(key);
+    expect(queueActivityKey({ running: 1, queued: 5 })).not.toBe(key);
   });
 });
 

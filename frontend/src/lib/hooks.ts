@@ -5,13 +5,15 @@ export type QueryState<T> = {
   error: unknown;
   /** True until the first answer for the current key, and during a reload. */
   loading: boolean;
+  /** True while `data` is still the previous key's answer; a reload of the same key keeps it false. */
+  stale: boolean;
   reload: () => void;
 };
 
 /**
  * Loads data for `key` and reloads when the key changes. A null key loads
  * nothing. The previous data stays while the next key loads, so tables keep
- * their rows instead of flashing; `loading` tells the caller it is stale.
+ * their rows instead of flashing; `stale` tells the caller to dim them.
  */
 export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) => Promise<T>): QueryState<T> {
   const fetcherRef = useRef(fetcher);
@@ -21,11 +23,14 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
   const [nonce, setNonce] = useState(0);
   const [state, setState] = useState<{
     data: T | undefined;
+    /** The key `data` answers. */
+    dataKey: string | null;
     error: unknown;
     settledKey: string | null;
     settledNonce: number;
   }>({
     data: undefined,
+    dataKey: null,
     error: undefined,
     settledKey: null,
     settledNonce: -1,
@@ -37,12 +42,12 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
     fetcherRef.current(controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) {
-          setState({ data, error: undefined, settledKey: key, settledNonce: nonce });
+          setState({ data, dataKey: key, error: undefined, settledKey: key, settledNonce: nonce });
         }
       },
       (error: unknown) => {
         if (!controller.signal.aborted) {
-          setState((current) => ({ data: current.data, error, settledKey: key, settledNonce: nonce }));
+          setState((current) => ({ ...current, error, settledKey: key, settledNonce: nonce }));
         }
       },
     );
@@ -51,10 +56,11 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
   if (key === null) {
-    return { data: undefined, error: undefined, loading: false, reload };
+    return { data: undefined, error: undefined, loading: false, stale: false, reload };
   }
   const loading = state.settledKey !== key || state.settledNonce !== nonce;
-  return { data: state.data, error: state.error, loading, reload };
+  const stale = state.data !== undefined && state.dataKey !== key;
+  return { data: state.data, error: state.error, loading, stale, reload };
 }
 
 export type PollOutcome<T> = { ok: true; data: T } | { ok: false; error: unknown };

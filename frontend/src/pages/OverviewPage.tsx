@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueueStateBadge } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
+import { queueActivityKey } from "@/features/downloads/state";
 import { ImportStatusBadge, resultCounts, useImportLabels } from "@/features/imports/labels";
 import { MegaStatusBadge } from "@/features/mega";
 import { api, type ImportSummary, type Overview } from "@/lib/api";
@@ -29,7 +30,7 @@ export function OverviewPage() {
   const { active } = useActiveJob();
   const { status: queue } = useQueue();
   useOnChange(active?.id ?? "", overview.reload);
-  useOnChange(queue ? `${queue.running}/${queue.queued}` : null, overview.reload);
+  useOnChange(queueActivityKey(queue), overview.reload);
   return (
     <PageColumn>
       <PageHeader title={t("overview.title")} />

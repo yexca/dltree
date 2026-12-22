@@ -140,6 +140,7 @@
       "importNumber": "Import #{{id}}",
       "changedRevision": "Changed revision",
       "removedAt": "Removed",
+      "details": "Details",
       "files": "Files",
       "noFiles": "No files",
       "unnamedFile": "Unnamed file",
@@ -177,7 +178,9 @@
       "page": "Select this page",
       "count_one": "{{formatted}} selected",
       "count_other": "{{formatted}} selected",
-      "clear": "Clear",
+      "all": "Select all {{formatted}}",
+      "first": "Select the first {{formatted}}",
+      "clear": "Clear selection",
       "download": "Download",
       "cap": "At most {{count}} works can be selected."
     },

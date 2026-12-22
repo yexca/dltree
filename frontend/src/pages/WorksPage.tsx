@@ -1,7 +1,8 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Download, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useActiveJob } from "@/app/jobs";
 import { navigate, useSearch } from "@/app/router";
 import { EmptyState, ErrorCard } from "@/components/feedback";
 import { PageHeader } from "@/components/page";
@@ -15,11 +16,15 @@ import { Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 import { useQueue } from "@/features/downloads/queue";
 import { RequestDialog } from "@/features/downloads/RequestDialog";
-import { queueHeld } from "@/features/downloads/state";
+import { queueActivityKey, queueHeld } from "@/features/downloads/state";
 import { Pager } from "@/features/works/Pager";
 import { FOCUS_SEARCH_EVENT, takeSearchFocusRequest } from "@/features/works/searchFocus";
 import {
+  addWorks,
   emptySelection,
+  matchingPages,
+  matchingPageSize,
+  pageSelection,
   refreshRows,
   removeCodes,
   selectionLimit,
@@ -28,6 +33,7 @@ import {
   type Selection,
   type SelectionChange,
 } from "@/features/works/selection";
+import { SelectionBar } from "@/features/works/SelectionBar";
 import {
   downloadFilters,
   pageSizes,
@@ -36,14 +42,16 @@ import {
   updateWorksState,
   workSorts,
   worksApiQuery,
+  worksFilterKey,
   type PageSize,
   type WorksState,
 } from "@/features/works/urlState";
 import { WorkDrawer } from "@/features/works/WorkDrawer";
 import { WorksTable } from "@/features/works/WorksTable";
 import { api, type WorkDownloadFilter, type WorkSort, type WorkStatus } from "@/lib/api";
+import { useErrorText } from "@/lib/errorText";
 import { formatNumber } from "@/lib/format";
-import { useDebounced, useMediaQuery, useQuery } from "@/lib/hooks";
+import { useDebounced, useMediaQuery, useOnChange, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 const wideQuery = "(min-width: 1280px)";
@@ -95,10 +103,21 @@ export function WorksPage() {
   const total = list.data?.total;
   const pageItems = list.data?.items;
 
+  // An import changes the works, and the queue their download state.
+  const { active: job } = useActiveJob();
+  const queue = useQueue();
+  useOnChange(job?.id ?? "", () => {
+    list.reload();
+    types.reload();
+  });
+  useOnChange(queueActivityKey(queue.status), list.reload);
+
   // The selection lives here, in memory, across pages and filters.
   const toast = useToast();
-  const queue = useQueue();
+  const errorText = useErrorText();
   const [selection, setSelection] = useState<Selection>(emptySelection);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const [requesting, setRequesting] = useState(false);
   useEffect(() => {
     if (pageItems) setSelection((current) => refreshRows(current, pageItems));
@@ -106,6 +125,35 @@ export function WorksPage() {
   const applySelection = (change: SelectionChange) => {
     setSelection(change.selection);
     if (change.capped) toast.warning(t("works.select.cap", { count: selectionLimit }));
+  };
+
+  // Once the whole page is selected, the works on the other pages are on offer too.
+  const [selectingAll, setSelectingAll] = useState(false);
+  /** The works last read for this, so it is not offered while they are all selected. */
+  const [matches, setMatches] = useState<{ key: string; codes: string[] } | null>(null);
+  const matchKey = `${worksFilterKey(state)}:${total}`;
+  const offerAll =
+    pageItems !== undefined &&
+    total !== undefined &&
+    !list.stale &&
+    total > pageItems.length &&
+    pageSelection(selection, pageItems) === "all" &&
+    selection.size < selectionLimit &&
+    !(matches?.key === matchKey && matches.codes.every((code) => selection.has(code)));
+  const selectAll = async () => {
+    setSelectingAll(true);
+    try {
+      const pages = await Promise.all(
+        matchingPages(total ?? 0).map((page) => api.works({ ...apiQuery, page, pageSize: matchingPageSize })),
+      );
+      const works = pages.flatMap((page) => page.items).slice(0, selectionLimit);
+      applySelection(addWorks(selectionRef.current, works));
+      setMatches({ key: matchKey, codes: works.map((work) => work.code) });
+    } catch (caught) {
+      toast.error(errorText(caught));
+    } finally {
+      setSelectingAll(false);
+    }
   };
   const afterRequest = () => {
     list.reload();
@@ -310,32 +358,13 @@ export function WorksPage() {
           </div>
         ) : null}
 
-        {selection.size > 0 ? (
-          <div
-            role="region"
-            aria-label={t("works.select.label")}
-            className="sticky top-16 z-20 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-card px-3 py-2 shadow-sm lg:top-2"
-          >
-            <span className="text-sm font-medium tabular">
-              {t("works.select.count", { count: selection.size, formatted: formatNumber(selection.size, lng) })}
-            </span>
-            <Button variant="ghost" size="sm" onClick={() => setSelection(emptySelection)}>
-              {t("works.select.clear")}
-            </Button>
-            <Button size="sm" className="ml-auto" onClick={() => setRequesting(true)}>
-              <Download />
-              {t("works.select.download")}
-            </Button>
-          </div>
-        ) : null}
-
         <div className="mt-4">
-          {list.error && !list.loading ? (
+          {list.error && !list.loading && (!list.data || list.stale) ? (
             <ErrorCard error={list.error} onRetry={list.reload} />
           ) : (
             <>
-              <Card className="overflow-hidden">
-                {list.data && list.data.items.length === 0 && !list.loading ? (
+              <Card className="overflow-clip">
+                {list.data && list.data.items.length === 0 && !list.stale ? (
                   <EmptyState
                     action={
                       hasFilters ? (
@@ -358,7 +387,7 @@ export function WorksPage() {
                 ) : (
                   <WorksTable
                     items={list.data?.items}
-                    loading={list.loading}
+                    stale={list.stale}
                     held={queueHeld(queue.status)}
                     pageSize={state.pageSize}
                     sort={state.sort}
@@ -385,6 +414,17 @@ export function WorksPage() {
             </>
           )}
         </div>
+
+        {selection.size > 0 ? (
+          <SelectionBar
+            count={selection.size}
+            matching={offerAll || selectingAll ? (total ?? null) : null}
+            selectingAll={selectingAll}
+            onSelectAll={() => void selectAll()}
+            onClear={() => applySelection({ selection: emptySelection, capped: false })}
+            onDownload={() => setRequesting(true)}
+          />
+        ) : null}
       </div>
       {wide ? (
         drawer ? (
