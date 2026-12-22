@@ -2,6 +2,7 @@ package downloads_test
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -186,6 +187,21 @@ func TestCreateSpaceCheck(t *testing.T) {
 	if st.PendingBytes != 600*mb || st.Queued != 3 || st.Disk == nil || st.Disk.MinFreeBytes != min || st.Disk.FreeBytes != min+600*mb {
 		t.Fatalf("status = %+v disk %+v", st, st.Disk)
 	}
+}
+
+// Link sizes come from the workbook unchecked, so their sum may not fit. The
+// space check still refuses while such items are queued.
+func TestPendingBytesHugeSizes(t *testing.T) {
+	h := newHarness(t)
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.bin", 1), link(1, "b.bin", 1)}})
+	h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{link(0, "c.bin", 1)}})
+	h.createOne("RJ01000001")
+	h.exec(`UPDATE download_items SET size_bytes = ?`, int64(math.MaxInt64))
+	if st := h.status(); st.PendingBytes != math.MaxInt64 || st.Queued != 2 {
+		t.Fatalf("status = %+v", st)
+	}
+	_, err := h.q.Create(context.Background(), []downloads.WorkRequest{{Code: "RJ01000002"}})
+	expectHTTPError(t, err, http.StatusInsufficientStorage, "insufficient_storage")
 }
 
 func TestUnavailable(t *testing.T) {

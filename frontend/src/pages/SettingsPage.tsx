@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { useQueue } from "@/features/downloads/queue";
 import { MegaCard } from "@/features/mega/MegaCard";
+import { gigabytes, megabytes } from "@/features/settings/minFree";
 import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
@@ -373,13 +374,6 @@ function ImportSettingsCard() {
 
 const templateVariables = ["code", "title", "circle", "voice_actor", "work_type", "sale_date", "sale_year"] as const;
 
-const MB_PER_GB = 1024;
-
-/** Stored megabytes as the gigabytes the form shows: "10", "0.5". */
-function gigabytes(mb: number) {
-  return String(Number((mb / MB_PER_GB).toFixed(2)));
-}
-
 function DownloadSettingsCard() {
   const { t } = useTranslation();
   const toast = useToast();
@@ -446,7 +440,7 @@ function DownloadSettingsCard() {
     setError(null);
     try {
       const saved = await api.saveSettings({
-        download: { concurrency: count, folderTemplate: template, minFreeMB: Math.round(gb * MB_PER_GB) },
+        download: { concurrency: count, folderTemplate: template, minFreeMB: megabytes(gb) },
       });
       setConcurrency(String(saved.download.concurrency));
       setTemplate(saved.download.folderTemplate);

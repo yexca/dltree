@@ -83,8 +83,10 @@ browser (React SPA)        Kikoto (dltree source)
 
 ```text
 backend/
-  cmd/dltree/            main.go (dispatch), serve.go, import.go
-  migrations/            0001_init.sql, 0002_downloads.sql, 0003_par2.sql, embedded by migrations.go
+  cmd/dltree/            main.go (dispatch), serve.go, import.go, healthcheck.go,
+                         downloads.go and mega_transfers.go (MEGAcmd for the server and the queue)
+  migrations/            0001_init.sql, 0002_downloads.sql, 0003_par2.sql, 0004_work_types.sql,
+                         embedded by migrations.go
   internal/
     buildinfo/           version string set by -ldflags
     config/              environment configuration
