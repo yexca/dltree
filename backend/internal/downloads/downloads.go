@@ -10,6 +10,7 @@ package downloads
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -63,7 +64,9 @@ type Options struct {
 	MEGA MEGA
 	// Dir is DLTREE_DOWNLOADS_DIR.
 	Dir string
-	// GetAvailable reports whether mega-get resolves; nil means it does.
+	// GetAvailable reports whether mega-get can run; nil means it can. An
+	// UnavailableError gives clients its text as the reason, any other error
+	// reads as a missing mega-get.
 	GetAvailable func() error
 	// DiskSpace defaults to the operating system's free-space call.
 	DiskSpace DiskSpace
@@ -79,6 +82,12 @@ type Options struct {
 	// default 15 seconds.
 	StopTimeout time.Duration
 }
+
+// UnavailableError is a reason downloads cannot run, in words for a client
+// and without a path.
+type UnavailableError string
+
+func (e UnavailableError) Error() string { return string(e) }
 
 // PartialDirName is the staging directory under the downloads directory.
 const PartialDirName = ".dltree-partial"
@@ -195,6 +204,10 @@ func (q *Queue) Availability() (ok bool, message string) {
 	f.Close()
 	os.Remove(name)
 	if err := q.getAvail(); err != nil {
+		var reason UnavailableError
+		if errors.As(err, &reason) {
+			return false, string(reason)
+		}
 		return false, "MEGAcmd's mega-get command is not installed."
 	}
 	return true, ""

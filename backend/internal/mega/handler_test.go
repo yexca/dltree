@@ -111,6 +111,7 @@ func TestHandlerErrors(t *testing.T) {
 }
 
 func TestHandlerMissingMEGAcmd(t *testing.T) {
+	needCommands(t)
 	h := NewHandler(NewClient(Config{CommandDir: t.TempDir()}))
 	rec, v := serve(t, h, http.MethodGet, "/api/mega/status", "")
 	if rec.Code != http.StatusOK || v["installed"] != false || v["message"] != "MEGAcmd is not installed." {

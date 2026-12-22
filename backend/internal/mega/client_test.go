@@ -99,6 +99,7 @@ func TestStatusCache(t *testing.T) {
 }
 
 func TestMissingMEGAcmd(t *testing.T) {
+	needCommands(t)
 	c := NewClient(Config{CommandDir: t.TempDir()})
 	ctx := context.Background()
 	s, err := c.Status(ctx, false)
@@ -118,6 +119,7 @@ func TestMissingMEGAcmd(t *testing.T) {
 }
 
 func TestMissingFromPATH(t *testing.T) {
+	needCommands(t)
 	t.Setenv("PATH", t.TempDir())
 	s, err := NewClient(Config{}).Status(context.Background(), false)
 	if err != nil {

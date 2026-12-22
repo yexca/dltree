@@ -215,6 +215,12 @@ func TestUnavailable(t *testing.T) {
 	if ok, msg := missing.q.Availability(); ok || !strings.Contains(msg, "mega-get") {
 		t.Fatalf("mega-get missing = %v %q", ok, msg)
 	}
+	unsupported := newHarness(t, func(o *downloads.Options) {
+		o.GetAvailable = func() error { return downloads.UnavailableError("Not on this platform.") }
+	})
+	if ok, msg := unsupported.q.Availability(); ok || msg != "Not on this platform." {
+		t.Fatalf("platform unsupported = %v %q", ok, msg)
+	}
 }
 
 func TestFolderPreview(t *testing.T) {

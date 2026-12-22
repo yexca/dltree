@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,42 +25,70 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
-func TestServeStartsAndStops(t *testing.T) {
-	dir := t.TempDir()
-	addr := freeAddr(t)
-	cacheDir := filepath.Join(dir, "cache")
-	os.MkdirAll(filepath.Join(cacheDir, "uploads"), 0o750)
-	leftover := filepath.Join(cacheDir, "uploads", "upload-123")
-	os.WriteFile(leftover, []byte("PK\x03\x04"), 0o600)
-
-	t.Setenv("DLTREE_HTTP_ADDR", addr)
+// serveEnv points a server at temporary directories under dir and at an empty
+// MEGAcmd directory: starting cancels MEGAcmd's download transfers, which must
+// never reach a MEGAcmd installed on this computer.
+func serveEnv(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("DLTREE_HTTP_ADDR", freeAddr(t))
 	t.Setenv("DLTREE_CONFIG_DIR", filepath.Join(dir, "config"))
-	t.Setenv("DLTREE_CACHE_DIR", cacheDir)
+	t.Setenv("DLTREE_CACHE_DIR", filepath.Join(dir, "cache"))
 	t.Setenv("DLTREE_DOWNLOADS_DIR", filepath.Join(dir, "downloads"))
 	t.Setenv("DLTREE_STATIC_DIR", "")
-	t.Setenv("DLTREE_ADMIN_PASSWORD", "example-password")
+	t.Setenv("DLTREE_MEGACMD_DIR", t.TempDir())
+}
 
+// startServer runs `dltree serve` until it is healthy. stop shuts it down and
+// checks its exit code; read stdout only after stop.
+func startServer(t *testing.T) (base string, stop func(), stdout *bytes.Buffer) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var stdout, stderr bytes.Buffer
+	stdout = &bytes.Buffer{}
+	var stderr bytes.Buffer
 	done := make(chan int, 1)
-	go func() { done <- runServe(ctx, nil, &stdout, &stderr) }()
+	go func() { done <- runServe(ctx, nil, stdout, &stderr) }()
+	stop = sync.OnceFunc(func() {
+		start := time.Now()
+		cancel()
+		select {
+		case code := <-done:
+			if code != 0 {
+				t.Errorf("exit code %d\n%s%s", code, stdout.String(), stderr.String())
+			}
+		case <-time.After(20 * time.Second):
+			t.Error("serve did not stop within 20 seconds")
+		}
+		t.Logf("stopped in %v", time.Since(start).Round(time.Millisecond))
+	})
+	t.Cleanup(stop)
 
-	base := "http://" + addr
+	base = "http://" + os.Getenv("DLTREE_HTTP_ADDR")
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		resp, err := http.Get(base + "/healthz")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				break
+				return base, stop, stdout
 			}
 		}
 		if time.Now().After(deadline) {
-			cancel()
+			stop()
 			t.Fatalf("server never became healthy: %v\n%s", err, stdout.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func TestServeStartsAndStops(t *testing.T) {
+	dir := t.TempDir()
+	serveEnv(t, dir)
+	t.Setenv("DLTREE_ADMIN_PASSWORD", "example-password")
+	leftover := filepath.Join(dir, "cache", "uploads", "upload-123")
+	os.MkdirAll(filepath.Dir(leftover), 0o750)
+	os.WriteFile(leftover, []byte("PK\x03\x04"), 0o600)
+
+	base, stop, stdout := startServer(t)
 
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Fatal("leftover upload not deleted at startup")
@@ -88,17 +117,7 @@ func TestServeStartsAndStops(t *testing.T) {
 		t.Fatalf("overview without a session = %d", resp.StatusCode)
 	}
 
-	start := time.Now()
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("exit code %d\n%s%s", code, stdout.String(), stderr.String())
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("serve did not stop within 20 seconds")
-	}
-	t.Logf("stopped in %v", time.Since(start).Round(time.Millisecond))
+	stop()
 	if strings.Contains(stdout.String(), "example-password") {
 		t.Fatal("log leaks the admin password")
 	}

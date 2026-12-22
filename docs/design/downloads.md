@@ -216,8 +216,9 @@ Downloads are unavailable (`503 downloads_unavailable` on requests, retries,
 and resumes, and `available: false` in the queue status) when
 `DLTREE_DOWNLOADS_DIR` cannot be created or written, contains a `"` (MEGAcmd's
 argument passing would change it; see [Deployment](deployment.md#megacmd)),
-or `mega-get` does not resolve. The queue keeps its items; the reason goes in
-the queue status `message`.
+the server runs on [native Windows](deployment.md#native-windows), or
+`mega-get` does not resolve. The queue keeps its items; the reason goes in the
+queue status `message`.
 
 ## While An Import Runs
 

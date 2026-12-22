@@ -19,17 +19,23 @@ type fake struct {
 	state string // FAKE_MEGACMD_STATE
 }
 
+// needCommands skips a test on native Windows, where no mega-* command runs
+// and none is looked up; exec_windows_test.go proves that.
+func needCommands(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("no mega-* command runs on native Windows")
+	}
+}
+
 // newFake copies mega-exec and the fake commands (all, or only the mega-*
 // named, as in "whoami") into a temporary command directory, with the
 // executable bit whatever the checkout did to it. Tests that use it cannot
-// run in parallel: the fake reads its settings from the environment. The
-// fakes are bash scripts, so these tests are skipped on Windows and run on
-// Linux and macOS.
+// run in parallel: the fake reads its settings from the environment. They
+// are skipped on Windows and run on Linux and macOS.
 func newFake(t *testing.T, commands ...string) *fake {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake MEGAcmd commands are shell scripts")
-	}
+	needCommands(t)
 	src := filepath.Join("testdata", "fake-megacmd")
 	if len(commands) == 0 {
 		entries, err := os.ReadDir(src)

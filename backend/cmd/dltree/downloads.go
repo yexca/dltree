@@ -7,14 +7,19 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/yexca/dltree/backend/internal/downloads"
 	"github.com/yexca/dltree/backend/internal/mega"
 )
 
 // megaGetResolves reports whether mega-get resolves the way internal/mega
 // looks commands up: in DLTREE_MEGACMD_DIR when set (a regular, executable
-// file), else in PATH. Downloads are unavailable while it does not.
+// file), else in PATH; never where internal/mega runs no command. Downloads
+// are unavailable while it does not.
 func megaGetResolves(commandDir string) func() error {
 	return func() error {
+		if reason := mega.Unsupported(); reason != "" {
+			return downloads.UnavailableError(reason)
+		}
 		if commandDir == "" {
 			_, err := exec.LookPath("mega-get")
 			return err

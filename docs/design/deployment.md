@@ -107,6 +107,21 @@ MEGAcmd's quoting cannot carry is a `"` in `DLTREE_DOWNLOADS_DIR`; downloads
 are unavailable then. [Downloads](downloads.md#megacmd-facts-to-confirm)
 lists the facts these rest on and the ones a real link must still settle.
 
+### Native Windows
+
+MEGA works only in the Docker image or on Linux. When `dltree` itself runs on
+Windows (local development; Docker Desktop is not this case), it runs no
+`mega-*` command at all, whether or not MEGAcmd is installed. There the
+commands are `.bat` files, so `cmd.exe` runs them and interprets characters
+such as `&` and `>` in their arguments, and a link from a workbook or a MEGA
+password could run any command. `internal/mega` refuses where it looks a
+command up, which every command goes through.
+
+The server starts, and imports, browsing, settings, and the Work Index API
+work. MegaStatus has `installed: false`, every command `null`, and the reason
+in `message`; sign-in and sign-out answer `503 mega_unavailable` with it; and
+downloads are [unavailable](downloads.md#unavailable).
+
 ### Fake MEGAcmd
 
 `backend/internal/mega/testdata/fake-megacmd/` holds bash `mega-*` scripts
@@ -115,7 +130,9 @@ what goes wrong (`size-50000000-slow`, `gone`, `quota`, ...), transfers
 outlive their `mega-get` clients, and `mega-transfers` lists and cancels them.
 Login and status answer with MEGAcmd's texts, and a password names the
 failure (`wrongpassword`, `unconfirmed...`, `mfa-...`). Every `internal/mega`
-test uses it. Its README describes it. To run the image against it:
+test that runs a command uses it, and is skipped on Windows; there, tests put
+`mega-*.bat` files in `PATH` and check that none runs. Its README describes it.
+To run the image against it:
 
 ```bash
 docker run --rm -p 127.0.0.1:7648:7648 \
