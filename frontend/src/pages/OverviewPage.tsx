@@ -15,7 +15,7 @@ import { QueueStateBadge } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
 import { queueActivityKey } from "@/features/downloads/state";
 import { ImportStatusBadge, resultCounts, useImportLabels } from "@/features/imports/labels";
-import { MegaStatusBadge } from "@/features/mega";
+import { MegaStatusBadge } from "@/features/mega/labels";
 import { attentionItems } from "@/features/overview/attention";
 import { AttentionCard } from "@/features/overview/AttentionCard";
 import { api, type ImportSummary, type MegaStatus, type Overview, type QueueStatus } from "@/lib/api";
@@ -251,7 +251,7 @@ function MegaCard({ status, failed }: { status: MegaStatus | undefined; failed: 
     <Card>
       <CardHeader>
         <CardTitle>{t("overview.mega")}</CardTitle>
-        <CardLink href="/mega">{t("overview.manage")}</CardLink>
+        <CardLink href="/settings">{t("overview.manage")}</CardLink>
       </CardHeader>
       <CardContent>
         {status ? (

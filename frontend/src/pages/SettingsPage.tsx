@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { useQueue } from "@/features/downloads/queue";
+import { MegaCard } from "@/features/mega/MegaCard";
 import { api, type ApiToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
@@ -32,6 +33,7 @@ export function SettingsPage() {
     <PageColumn>
       <PageHeader title={t("settings.title")} />
       <div className="space-y-5">
+        <MegaCard />
         <WorkIndexCard />
         <ImportSettingsCard />
         <DownloadSettingsCard />

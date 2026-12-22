@@ -44,7 +44,7 @@ function useAttentionText() {
         return {
           tone: "warning",
           title: item.message,
-          link: { href: "/mega", label: t("downloads.pauseAction.mega_unavailable") },
+          link: { href: "/settings", label: t("downloads.pauseAction.mega_unavailable") },
         };
       case "import_failed":
         return {

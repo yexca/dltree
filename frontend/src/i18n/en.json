@@ -19,7 +19,6 @@
     "works": "Works",
     "imports": "Imports",
     "downloads": "Downloads",
-    "mega": "MEGA",
     "settings": "Settings"
   },
   "shell": {
@@ -459,7 +458,6 @@
   "mega": {
     "title": "MEGA",
     "refresh": "Check again",
-    "status": "Status",
     "checked": "Checked {{time}}",
     "megacmd": "MEGAcmd",
     "version": "Version {{version}}",

@@ -46,8 +46,8 @@ export function usePauseNotice() {
     fix: {
       disk_space: { href: "/settings", label: t("downloads.pauseAction.disk_space") },
       mega_quota: null,
-      mega_unavailable: { href: "/mega", label: t("downloads.pauseAction.mega_unavailable") },
-      mega_signed_out: { href: "/mega", label: t("downloads.pauseAction.mega_signed_out") },
+      mega_unavailable: { href: "/settings", label: t("downloads.pauseAction.mega_unavailable") },
+      mega_signed_out: { href: "/settings", label: t("downloads.pauseAction.mega_signed_out") },
     }[reason],
   });
 }

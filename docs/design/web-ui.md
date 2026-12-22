@@ -38,7 +38,6 @@ tables are tabular and right-aligned.
 | Works      |                  page content                     |
 | Imports  * |                                                   |
 | Downloads *|                                                   |
-| MEGA       |                                                   |
 | Settings   |                                                   |
 |            |                                                   |
 | ---------- |                                                   |
@@ -48,7 +47,7 @@ tables are tabular and right-aligned.
 +------------+---------------------------------------------------+
 ```
 
-- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, six
+- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, five
   destinations (icon and label), and a footer with the theme switch
   (light / dark / system, a three-way segmented control), Sign out when a
   password is configured, and the version.
@@ -74,8 +73,8 @@ Routes (history API, no hash; a small router of our own, no dependency):
 | `/imports/:id` | Import detail |
 | `/downloads` | Downloads |
 | `/downloads/:id` | Download detail |
-| `/mega` | MEGA |
 | `/settings` | Settings |
+| `/mega` | Goes to `/settings`, for older links |
 | `/sign-in` | Sign-in (only when `authRequired` and not authenticated) |
 
 On start the app calls `GET /api/session`. A `401` from any call sends the user
@@ -113,7 +112,7 @@ to `/sign-in` and back to the page afterwards.
   detail. Empty state: "No imports yet" and a primary "Import a workbook"
   button to `/imports`.
 - MEGA card: a status badge (Signed in as …, Signed out, MEGAcmd missing) and a
-  link to `/mega`. `GET /api/mega/status` loads on its own, so a slow MEGAcmd
+  link to Settings. `GET /api/mega/status` loads on its own, so a slow MEGAcmd
   never holds the page.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
   a copy button, access state (Open, or "Token required (n tokens)"), the index
@@ -217,9 +216,9 @@ to `/sign-in` and back to the page afterwards.
 - Queue notice, only when the queue cannot move by itself. After an automatic
   pause it replaces the badge: the reason in words (disk space low, MEGA
   transfer quota, MEGAcmd unavailable, MEGA signed out), what to do before
-  Resume, and a link to where that is done (Settings for the disk, MEGA for
-  the last two). When `available` is false, an error with its `message`
-  replaces the counts.
+  Resume, and a link to Settings, where that is done (none for the transfer
+  quota). When `available` is false, an error with its `message` replaces the
+  counts.
 - Queue summary, one strip: running and queued item counts, pending size, and
   the disk as a bar of used / total with the minimum free space marked.
 - Active list (`view=active`, polled every 2 seconds while not empty, else
@@ -245,21 +244,21 @@ to `/sign-in` and back to the page afterwards.
   the header. A `running` download with no running item shows Paused while the
   queue is paused, else Queued.
 
-### MEGA
-
-- Status card: MEGAcmd version or "Not installed" (with the missing commands),
-  the account line, and storage as a bar with used / total. A Refresh icon
-  button (`?refresh=1`).
-- Signed out: a sign-in form with email, password, and a 2FA code field that
-  appears when the server answers `mega_2fa_required` (with the password kept)
-  or when "I have a 2FA code" is chosen. Signing in can take half a minute; the
-  button shows progress and the form stays disabled.
-- Signed in: a "Sign out of MEGA" outline-destructive button with a confirm
-  dialog. While download items run, the dialog says they stop and the queue
-  pauses.
-
 ### Settings
 
+- MEGA, first because other pages link here for the account: the MEGAcmd
+  version or "MEGAcmd missing" (with the missing commands), the account line,
+  and storage as a bar with used / total. The header shows when the status was
+  checked and a Refresh icon button (`?refresh=1`). It loads on its own, so a
+  slow MEGAcmd never holds the other cards.
+  - Signed out: "Sign in" opens a dialog with email, password, and a 2FA code
+    field that appears when the server answers `mega_2fa_required` (with the
+    password kept) or when "I have a 2FA code" is chosen. Signing in can take
+    half a minute; the button shows progress, and the dialog stays open and
+    disabled until it ends.
+  - Signed in: a "Sign out of MEGA" outline-destructive button with a confirm
+    dialog. While download items run, the dialog says they stop and the queue
+    pauses.
 - Work Index API: the base URL with copy; the tokens table (name, `…hint`,
   created, last used, Revoke with confirm); "Create token" opens a dialog for a
   name and then shows the token once with a copy button and a warning that it
@@ -283,9 +282,10 @@ A centered card with the wordmark, a password field, and Sign in.
 ```text
 frontend/src/
   app/          App, router, shell (sidebar, header), theme mode, session gate
-  pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Mega, Settings, SignIn
+  pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Settings, SignIn
   features/     works/ (list state <-> URL, table, drawer, selection), imports/ (upload, job polling),
-                downloads/ (queue polling, progress, request dialog)
+                downloads/ (queue polling, progress, request dialog), overview/ (attention list),
+                mega/ (account card, sign-in dialog)
   components/   page parts shared across pages (page header, detail rows, copy button); ui/ primitives copied from Kikoto
   lib/          api client (fetch wrapper, X-DLTree-Request header, error type), hooks (useQuery, usePolling,
                 useInterval), format (bytes, dates, numbers), i18n setup
