@@ -759,6 +759,33 @@ func TestRunningRowBlocksAndRecoverInterrupted(t *testing.T) {
 	mustImport(t, db, path, fullSync())
 }
 
+// A read that fails partway must fail the import: taking it for a complete
+// one would, for example, rewrite the link set of every work not yet read.
+func TestLoadReportsAReadThatStopsPartway(t *testing.T) {
+	db := openTestDB(t)
+	mustImport(t, db, writeWorkbook(t, []testRow{work("RJ01000001"), work("RJ01000002")}), fullSync())
+
+	for _, table := range []string{"works", "download_links", "work_type_aliases", "voice_actors"} {
+		t.Run(table, func(t *testing.T) {
+			tx, err := db.Write.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			// A temporary view hides the table. Its second row overflows abs.
+			if _, err := tx.Exec(`CREATE TEMP VIEW ` + table + ` AS
+				SELECT * FROM (SELECT *, row_number() OVER () AS n FROM main.` + table + `)
+				WHERE abs(-9223372036854775808 + n - 2)`); err != nil {
+				t.Fatal(err)
+			}
+			s := &syncer{ctx: context.Background(), tx: tx}
+			if err := s.load(); err == nil || !strings.Contains(err.Error(), "integer overflow") {
+				t.Fatalf("load = %v, want the read error", err)
+			}
+		})
+	}
+}
+
 func TestErrorCap(t *testing.T) {
 	old := maxStoredErrors
 	maxStoredErrors = 3

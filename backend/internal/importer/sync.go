@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -214,7 +215,7 @@ func (s *syncer) load() error {
 		s.works[code] = w
 		byID[w.id] = w
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load works: %w", err)
 	}
 
@@ -233,7 +234,7 @@ func (s *syncer) load() error {
 			w.setHash = hash
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load link sets: %w", err)
 	}
 
@@ -250,7 +251,7 @@ func (s *syncer) load() error {
 		}
 		s.types[alias] = canonical
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load work types: %w", err)
 	}
 
@@ -268,7 +269,7 @@ func (s *syncer) load() error {
 		}
 		s.actors[name] = id
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load voice actors: %w", err)
 	}
 	return nil
