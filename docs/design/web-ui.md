@@ -59,8 +59,9 @@ tables are tabular and right-aligned.
 - Header: the page title (h1, serif) and the page's own actions at the end. No
   description line.
 - Below 1024px: a top bar with a menu button that opens the sidebar as a sheet.
-- Widths: Works fills the page; every other page is one centered column
-  (max 56rem).
+- Widths: every page is one centered column, 80rem at most, so the page edges
+  stay put from one page to the next. On Works it holds the table and the
+  drawer beside it.
 - `/` focuses the Works search from anywhere.
 
 Routes (history API, no hash; a small router of our own, no dependency):
@@ -136,6 +137,7 @@ to `/sign-in` and back to the page afterwards.
   icon when complete. While `downloadActive` it shows a spinner, or a pause
   icon when the queue is paused and nothing runs. Where the table is too narrow
   for the Files column, the same text and icon are a second line under Size.
+  Beside the drawer, Sale date and Updated give their room to the title.
   Removed works are muted with a Removed badge. Long text truncates with a
   title tooltip. Header cells sort, and the header stays in view while the
   page scrolls.
