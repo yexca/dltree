@@ -181,27 +181,37 @@ to `/sign-in` and back to the page afterwards.
 
 ### Downloads
 
-- Header actions: Pause or Resume (the queue's state decides which).
-- Queue card: state badge (Running, Idle, Paused with its reason in words:
-  by you, disk space low, MEGA transfer quota, MEGAcmd unavailable, MEGA
-  signed out), running and queued item counts, pending size, and the disk as a
-  bar of used / total with the minimum free space marked. When `available` is
-  false, an error state with its `message` replaces the counts.
+- Header: the queue state badge (Running, Idle, or Paused by you) and Pause or
+  Resume (the queue's state decides which).
+- Queue notice, only when the queue cannot move by itself. After an automatic
+  pause it replaces the badge: the reason in words (disk space low, MEGA
+  transfer quota, MEGAcmd unavailable, MEGA signed out), what to do before
+  Resume, and a link to where that is done (Settings for the disk, MEGA for
+  the last two). When `available` is false, an error with its `message`
+  replaces the counts.
+- Queue summary, one strip: running and queued item counts, pending size, and
+  the disk as a bar of used / total with the minimum free space marked.
 - Active list (`view=active`, polled every 2 seconds while not empty, else
-  every 15): per download, the code (mono) and title, the folder (mono,
-  muted), a progress bar of `doneBytes / totalBytes` with the file counts, and
-  Cancel (with a confirm). A row expands to its items: file name, size,
-  status badge, percent while running. A row's title opens `/downloads/:id`.
-  A `running` download with no running item shows Paused while the queue is
-  paused, here and on its detail page.
-- History table (`view=history`, paged): finished (relative), code, title,
-  status badge, files (`completed / total`), size, duration. A row opens
-  `/downloads/:id`.
+  every 15). A download with a running item shows the code (mono) and title,
+  the folder (mono, muted), a progress bar of `doneBytes / totalBytes` with the
+  file counts, a status badge, and Cancel (with a confirm). The others wait
+  under "Queued", one line each: code, title, file count (`completed / total`
+  when partly finished), size, Cancel. Five waiting ones show until the list
+  is opened. Every row expands to its items: file name, size, status badge,
+  percent while running. A row's title opens `/downloads/:id`.
+- Failed list (`view=unresolved`), only when there are any: code, title, the
+  reasons from `errorCodes` in words, how many files failed (not on a phone),
+  when, and Retry. Retry all retries the listed ones in order and stops at the
+  first refusal. Five show until the list is opened.
+- History table (`view=history`, paged), with a result filter (`status`):
+  finished (relative), code, title, status badge, files (`completed / total`),
+  size, duration. A row opens `/downloads/:id`.
 - Download detail: the summary (work as a link to `/works?work=<code>`,
   folder, times, counts) and the items table (position, file name, size,
   status, attempts, error code, message cut to one line and expandable).
   Retry (when any item failed or was canceled) and Cancel (while active) in
-  the header.
+  the header. A `running` download with no running item shows Paused while the
+  queue is paused, else Queued.
 
 ### MEGA
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { queueHeld, shownDownloadStatus } from "./state";
+import { queueHeld, shownDownloadStatus, splitActive } from "./state";
 
 describe("queueHeld", () => {
   it("holds only once a paused queue has nothing running", () => {
@@ -19,14 +19,40 @@ describe("shownDownloadStatus", () => {
     expect(shownDownloadStatus({ status: "running", counts: { running: 0 } }, { paused: true })).toBe("paused");
   });
 
-  it("stays running while one of its items still runs, or the queue is not paused", () => {
-    expect(shownDownloadStatus({ status: "running", counts: { running: 1 } }, { paused: true })).toBe("running");
-    expect(shownDownloadStatus({ status: "running", counts: { running: 0 } }, { paused: false })).toBe("running");
-    expect(shownDownloadStatus({ status: "running", counts: { running: 0 } }, null)).toBe("running");
+  it("shows it as queued while its other items wait in a moving queue", () => {
+    expect(shownDownloadStatus({ status: "running", counts: { running: 0 } }, { paused: false })).toBe("queued");
+    expect(shownDownloadStatus({ status: "running", counts: { running: 0 } }, null)).toBe("queued");
+  });
+
+  it("stays running while one of its items still runs", () => {
+    for (const paused of [true, false])
+      expect(shownDownloadStatus({ status: "running", counts: { running: 1 } }, { paused })).toBe("running");
   });
 
   it("leaves every other status as it is", () => {
     for (const status of ["queued", "completed", "failed", "canceled"] as const)
       expect(shownDownloadStatus({ status, counts: { running: 0 } }, { paused: true })).toBe(status);
+  });
+});
+
+describe("splitActive", () => {
+  const items = [
+    { id: 1, counts: { running: 0 } },
+    { id: 2, counts: { running: 1 } },
+    { id: 3, counts: { running: 0 } },
+    { id: 4, counts: { running: 0 } },
+  ];
+  const ids = (list: readonly { id: number }[]) => list.map((item) => item.id);
+
+  it("puts running downloads first and keeps queue order in each part", () => {
+    const { running, waiting } = splitActive(items);
+    expect(ids(running)).toEqual([2]);
+    expect(ids(waiting)).toEqual([1, 3, 4]);
+  });
+
+  it("limits only the waiting ones", () => {
+    const { running, waiting } = splitActive(items, 2);
+    expect(ids(running)).toEqual([2]);
+    expect(ids(waiting)).toEqual([1, 3]);
   });
 });

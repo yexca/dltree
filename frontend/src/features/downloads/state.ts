@@ -9,13 +9,25 @@ export function queueHeld(queue: QueueActivity | null): boolean {
 
 /**
  * The status to show for a download. The server keeps a partly finished
- * download `running` while its other items wait; in a paused queue with none
- * of them running, it is paused.
+ * download `running` while its other items wait; with none of them running, it
+ * is paused in a paused queue and queued in any other.
  */
 export function shownDownloadStatus(
   download: { status: DownloadStatus; counts: Pick<DownloadCounts, "running"> },
   queue: Pick<QueueStatus, "paused"> | null,
 ): DownloadStatus | "paused" {
-  if (download.status === "running" && download.counts.running === 0 && queue?.paused) return "paused";
-  return download.status;
+  if (download.status !== "running" || download.counts.running > 0) return download.status;
+  return queue?.paused ? "paused" : "queued";
+}
+
+/**
+ * The active list in two parts: downloads with a running item, then the ones
+ * that wait (partly finished or not), both in queue order. At most `limit`
+ * waiting ones are kept.
+ */
+export function splitActive<T extends { counts: Pick<DownloadCounts, "running"> }>(items: T[], limit = Infinity) {
+  return {
+    running: items.filter((item) => item.counts.running > 0),
+    waiting: items.filter((item) => item.counts.running === 0).slice(0, limit),
+  };
 }

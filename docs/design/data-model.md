@@ -98,7 +98,7 @@ still counts toward `link_count` and `link_bytes`.
 
 Indexes serve the queue (`status, download_id, position`), "is this link
 already queued" (`link_id, status`), a download's items
-(`download_id, position`), the active and history lists of downloads
+(`download_id, position`), the lists of downloads by status
 (`status, id`), and a work's downloads (`work_id, status`).
 
 ### `api_tokens`

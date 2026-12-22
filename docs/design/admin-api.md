@@ -378,6 +378,7 @@ resumes. Returns QueueStatus.
   "folder": "RJ01000001",
   "status": "running",
   "counts": { "total": 3, "queued": 1, "running": 1, "completed": 1, "failed": 0, "canceled": 0 },
+  "errorCodes": [],
   "totalBytes": 360000000,
   "doneBytes": 170000000,
   "createdAt": "2026-01-01T00:00:00Z",
@@ -387,7 +388,8 @@ resumes. Returns QueueStatus.
 ```
 
 `folder` is relative to the downloads directory. `doneBytes` is the size of the
-completed items plus what running items have staged.
+completed items plus what running items have staged. `errorCodes` are the
+`errorCode`s of the failed items, each once, in item order.
 
 ### Download
 
@@ -418,11 +420,17 @@ A DownloadSummary with `items`, in `position` order:
 
 | Parameter | Values | Default |
 | --- | --- | --- |
-| `view` | `active` (queued and running, in queue order) or `history` (the others, newest `finishedAt` first, then id descending) | `active` |
+| `view` | `active` (queued and running, in queue order), `history` (the others, newest `finishedAt` first, then id descending), or `unresolved` (the failures a retry can still help, ordered as `history`) | `active` |
+| `status` | `completed`, `failed`, or `canceled`; only with `view=history`, else `400 invalid_request` | every one |
 | `work` | A work code (exact, then case-insensitive); only its downloads. An unknown code gives an empty list. | none |
 | `page`, `pageSize` | see conventions | |
 
 Paged DownloadSummary items.
+
+An `unresolved` download is `failed` and has a failed item whose link its work
+still lists, is not downloaded, and has no newer item and no queued or running
+one. A failure leaves this view when the file is downloaded, requested again, or
+gone from the workbook; it stays in `history`.
 
 ### `POST /api/downloads`
 

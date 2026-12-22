@@ -134,7 +134,7 @@ func TestCreateDownloadRoute(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	d := res.Downloads[0]
-	want := []string{"counts", "createdAt", "doneBytes", "finishedAt", "folder", "id", "startedAt", "status", "totalBytes", "workCode", "workTitle"}
+	want := []string{"counts", "createdAt", "doneBytes", "errorCodes", "finishedAt", "folder", "id", "startedAt", "status", "totalBytes", "workCode", "workTitle"}
 	if !reflect.DeepEqual(sortedKeys(d), want) || d["workCode"] != "RJ01000001" || d["totalBytes"] != 200.0 || d["status"] != "queued" ||
 		d["workTitle"] != "Example title" || res.Downloads[1]["workCode"] != "RJ01000002" {
 		t.Fatalf("download = %v", d)
@@ -211,7 +211,9 @@ func TestDownloadRoutes(t *testing.T) {
 	if page.Total != 1 || page.Items[0].ID != b {
 		t.Fatalf("by work = %+v", page)
 	}
-	expectError(t, ts.do(http.MethodGet, "/api/downloads?view=all", nil), http.StatusBadRequest, "invalid_request")
+	for _, query := range []string{"view=all", "view=history&status=queued", "status=failed", "view=unresolved&status=failed"} {
+		expectError(t, ts.do(http.MethodGet, "/api/downloads?"+query, nil), http.StatusBadRequest, "invalid_request")
+	}
 	expectError(t, ts.do(http.MethodGet, "/api/downloads?pageSize=500", nil), http.StatusBadRequest, "invalid_request")
 
 	// Cancel, then retry.
@@ -226,6 +228,15 @@ func TestDownloadRoutes(t *testing.T) {
 	}](t, ts.do(http.MethodGet, "/api/downloads?view=history", nil))
 	if page.Total != 1 || page.Items[0].ID != a {
 		t.Fatalf("history = %+v", page)
+	}
+	for query, want := range map[string]int{"view=history&status=canceled": 1, "view=history&status=failed": 0, "view=unresolved": 0} {
+		page = decode[struct {
+			Items []summaryJSON
+			Total int
+		}](t, ts.do(http.MethodGet, "/api/downloads?"+query, nil))
+		if page.Total != want {
+			t.Fatalf("%s = %+v, want %d", query, page, want)
+		}
 	}
 	w = ts.do(http.MethodPost, path(a, "/retry"), nil)
 	expectStatus(t, w, http.StatusOK)

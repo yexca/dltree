@@ -314,6 +314,18 @@
       "mega_unavailable": "MEGAcmd unavailable",
       "mega_signed_out": "MEGA signed out"
     },
+    "pausedNotice": "Paused: {{reason}}.",
+    "pauseHelp": {
+      "disk_space": "Free some space or lower the minimum free space, then resume.",
+      "mega_quota": "MEGA lifts the limit after some hours. Resume then.",
+      "mega_unavailable": "MEGAcmd did not answer. Check it, then resume.",
+      "mega_signed_out": "Sign in again, then resume."
+    },
+    "pauseAction": {
+      "disk_space": "Open Settings",
+      "mega_unavailable": "Check MEGA",
+      "mega_signed_out": "Sign in to MEGA"
+    },
     "status": {
       "queued": "Queued",
       "running": "Running",
@@ -334,7 +346,6 @@
       "no_links": "No files to download"
     },
     "queue": {
-      "title": "Queue",
       "running": "Running",
       "ofConcurrency": "of {{count}}",
       "queued": "Queued",
@@ -349,10 +360,25 @@
       "empty": "Nothing in the queue",
       "expand": "Show files",
       "collapse": "Hide files",
+      "queued": "Queued",
+      "fileCount_one": "{{formatted}} file",
+      "fileCount_other": "{{formatted}} files",
       "progress": "Progress of {{code}}",
       "files": "{{done}} / {{total}} files",
       "bytes": "{{done}} of {{total}}"
     },
+    "failed": {
+      "title": "Failed",
+      "files": "{{failed}} of {{total}} failed",
+      "retry": "Retry",
+      "retryOne": "Retry {{code}}",
+      "retryAll": "Retry all",
+      "retried_one": "Queued {{count}} download again",
+      "retried_other": "Queued {{count}} downloads again"
+    },
+    "more_one": "Show {{formatted}} more",
+    "more_other": "Show {{formatted}} more",
+    "fewer": "Show fewer",
     "cancel": {
       "action": "Cancel",
       "title": "Cancel the download of {{code}}?",
@@ -364,6 +390,9 @@
     "history": {
       "title": "History",
       "empty": "No finished downloads",
+      "emptyResult": "No downloads with this result",
+      "result": "Result",
+      "allResults": "All results",
       "finished": "Finished",
       "code": "Code",
       "work": "Title",

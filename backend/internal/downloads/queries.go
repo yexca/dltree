@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/yexca/dltree/backend/internal/store"
@@ -58,17 +59,19 @@ func (c *Counts) add(status string, n int) {
 
 // Summary is a DownloadSummary.
 type Summary struct {
-	ID         int64   `json:"id"`
-	WorkCode   string  `json:"workCode"`
-	WorkTitle  *string `json:"workTitle"`
-	Folder     string  `json:"folder"`
-	Status     string  `json:"status"`
-	Counts     Counts  `json:"counts"`
-	TotalBytes int64   `json:"totalBytes"`
-	DoneBytes  int64   `json:"doneBytes"`
-	CreatedAt  string  `json:"createdAt"`
-	StartedAt  *string `json:"startedAt"`
-	FinishedAt *string `json:"finishedAt"`
+	ID        int64   `json:"id"`
+	WorkCode  string  `json:"workCode"`
+	WorkTitle *string `json:"workTitle"`
+	Folder    string  `json:"folder"`
+	Status    string  `json:"status"`
+	Counts    Counts  `json:"counts"`
+	// ErrorCodes are the failed items' error codes, each once, in item order.
+	ErrorCodes []string `json:"errorCodes"`
+	TotalBytes int64    `json:"totalBytes"`
+	DoneBytes  int64    `json:"doneBytes"`
+	CreatedAt  string   `json:"createdAt"`
+	StartedAt  *string  `json:"startedAt"`
+	FinishedAt *string  `json:"finishedAt"`
 }
 
 // Item is one download item.
@@ -102,18 +105,30 @@ type Page[T any] struct {
 	PageSize int `json:"pageSize"`
 }
 
-// View selects active or finished downloads.
+// View selects active or finished downloads, or the failures left to retry.
 type View string
 
 const (
-	ViewActive  View = "active"
-	ViewHistory View = "history"
+	ViewActive     View = "active"
+	ViewHistory    View = "history"
+	ViewUnresolved View = "unresolved"
 )
+
+// unresolvedWhere picks failed downloads that a retry can still help: one of
+// their failed items has a link the work still lists, that no download has
+// fetched, and that no newer or active item covers.
+const unresolvedWhere = `d.status = 'failed' AND EXISTS (
+	SELECT 1 FROM download_items i JOIN download_links l ON l.id = i.link_id
+	WHERE i.download_id = d.id AND i.status = 'failed'
+		AND l.is_deleted = 0 AND l.downloaded_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM download_items n WHERE n.link_id = i.link_id
+			AND (n.id > i.id OR n.status IN ('queued', 'running'))))`
 
 // ListParams selects a page of downloads.
 type ListParams struct {
 	View     View
 	WorkCode string // empty: every work
+	Status   string // a finished status, for ViewHistory; empty: every one
 	Page     int
 	PageSize int
 }
@@ -139,11 +154,19 @@ func (q *Queue) List(ctx context.Context, p ListParams) (Page[Summary], error) {
 
 	where := `d.status IN ('queued', 'running')`
 	order := `d.id`
-	if p.View == ViewHistory {
+	var args []any
+	switch p.View {
+	case ViewHistory:
 		where = `d.status IN ('completed', 'failed', 'canceled')`
+		if p.Status != "" {
+			where = `d.status = ?`
+			args = append(args, p.Status)
+		}
+		order = `d.finished_at DESC, d.id DESC`
+	case ViewUnresolved:
+		where = unresolvedWhere
 		order = `d.finished_at DESC, d.id DESC`
 	}
-	var args []any
 	if p.WorkCode != "" {
 		id, err := resolveWork(ctx, tx, p.WorkCode)
 		if errors.Is(err, ErrNotFound) {
@@ -242,7 +265,7 @@ func scanSummaries(rows *sql.Rows) ([]Summary, error) {
 	defer rows.Close()
 	out := []Summary{}
 	for rows.Next() {
-		var s Summary
+		s := Summary{ErrorCodes: []string{}}
 		var title, started, finished sql.NullString
 		if err := rows.Scan(&s.ID, &s.WorkCode, &title, &s.Folder, &s.Status, &s.TotalBytes,
 			&s.CreatedAt, &started, &finished); err != nil {
@@ -257,7 +280,7 @@ func scanSummaries(rows *sql.Rows) ([]Summary, error) {
 	return out, nil
 }
 
-// fillCounts sets the item counts and done bytes of each summary.
+// fillCounts sets the item counts, error codes, and done bytes of each summary.
 func (q *Queue) fillCounts(ctx context.Context, tx queryer, sums []Summary) error {
 	if len(sums) == 0 {
 		return nil
@@ -268,8 +291,8 @@ func (q *Queue) fillCounts(ctx context.Context, tx queryer, sums []Summary) erro
 		ids[i] = s.ID
 		index[s.ID] = i
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT download_id, id, status, size_bytes FROM download_items
-		WHERE download_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
+	rows, err := tx.QueryContext(ctx, `SELECT download_id, id, status, size_bytes, error_code FROM download_items
+		WHERE download_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY download_id, position`, ids...)
 	if err != nil {
 		return fmt.Errorf("downloads: counts: %w", err)
 	}
@@ -277,7 +300,8 @@ func (q *Queue) fillCounts(ctx context.Context, tx queryer, sums []Summary) erro
 	for rows.Next() {
 		var did, iid, size int64
 		var status string
-		if err := rows.Scan(&did, &iid, &status, &size); err != nil {
+		var code sql.NullString
+		if err := rows.Scan(&did, &iid, &status, &size, &code); err != nil {
 			return fmt.Errorf("downloads: counts: %w", err)
 		}
 		s := &sums[index[did]]
@@ -287,6 +311,10 @@ func (q *Queue) fillCounts(ctx context.Context, tx queryer, sums []Summary) erro
 			s.DoneBytes += size
 		case StatusRunning:
 			s.DoneBytes += q.DoneBytes(iid)
+		case StatusFailed:
+			if code.Valid && !slices.Contains(s.ErrorCodes, code.String) {
+				s.ErrorCodes = append(s.ErrorCodes, code.String)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -203,6 +203,8 @@ export type DownloadSummary = {
   folder: string;
   status: DownloadStatus;
   counts: DownloadCounts;
+  /** The failed items' error codes, each once, in item order. */
+  errorCodes: (DownloadErrorCode | string)[];
   totalBytes: number;
   doneBytes: number;
   createdAt: string;
@@ -228,9 +230,18 @@ export type DownloadItem = {
 
 export type Download = DownloadSummary & { items: DownloadItem[] };
 
-export type DownloadView = "active" | "history";
+/** `unresolved`: failed downloads that a retry can still help. */
+export type DownloadView = "active" | "history" | "unresolved";
+/** The results `view=history` can be narrowed to. */
+export type DownloadResult = Extract<DownloadStatus, "completed" | "failed" | "canceled">;
 
-export type DownloadListQuery = { view?: DownloadView; work?: string; page?: number; pageSize?: number };
+export type DownloadListQuery = {
+  view?: DownloadView;
+  status?: DownloadResult;
+  work?: string;
+  page?: number;
+  pageSize?: number;
+};
 
 export type DownloadRequest = { works: { code: string; linkIds: number[] | null }[] };
 

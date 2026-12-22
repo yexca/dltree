@@ -271,6 +271,73 @@ func downloadsFile(name string, size int64) downloadsFakeFile {
 	return downloadsFakeFile{Name: name, Size: size}
 }
 
+// unresolved returns the ids of the unresolved view, in its order.
+func unresolved(h *harness) []int64 {
+	h.t.Helper()
+	page, err := h.q.List(context.Background(), downloads.ListParams{View: downloads.ViewUnresolved, Page: 1, PageSize: 50})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids := []int64{}
+	for _, d := range page.Items {
+		ids = append(ids, d.ID)
+	}
+	if page.Total != len(ids) {
+		h.t.Fatalf("total = %d, items %v", page.Total, ids)
+	}
+	return ids
+}
+
+func TestUnresolvedView(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.zip", 10), link(1, "b.zip", 10)}})
+	h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{link(0, "c.zip", 10)}})
+	h.addWork(workstest.Work{Code: "RJ01000003", Links: []workstest.Link{link(0, "d.zip", 10)}})
+	fail := downloads.GetResult{ExitCode: 9, Problem: downloads.ProblemFailed}
+	h.fake.SetResult(url("a.zip"), fail)
+	h.fake.SetResult(url("c.zip"), fail)
+	first, other, gone := h.createOne("RJ01000001"), h.createOne("RJ01000002"), h.createOne("RJ01000003")
+	h.exec(`UPDATE download_links SET is_deleted = 1, deleted_at = '2026-01-02T00:00:00Z' WHERE file_name = 'd.zip'`)
+	h.start()
+	for _, id := range []int64{first, other, gone} {
+		h.waitStatus(id, downloads.StatusFailed)
+	}
+	h.exec(`UPDATE downloads SET finished_at = '2026-01-0' || id || 'T00:00:00Z'`)
+	// The replaced link of RJ01000003 fails again on every retry, so it is not listed.
+	if got := unresolved(h); !reflect.DeepEqual(got, []int64{other, first}) {
+		t.Fatalf("unresolved = %v, want %v", got, []int64{other, first})
+	}
+
+	// A newer download of the same file replaces the old failure, while it
+	// waits and after it fails too.
+	if _, err := h.q.SetPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	second := h.createOne("RJ01000001")
+	if got := unresolved(h); !reflect.DeepEqual(got, []int64{other}) {
+		t.Fatalf("while queued again = %v", got)
+	}
+	if _, err := h.q.SetPaused(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	h.waitStatus(second, downloads.StatusFailed)
+	h.exec(`UPDATE downloads SET finished_at = '2026-01-09T00:00:00Z' WHERE id = ?`, second)
+	if got := unresolved(h); !reflect.DeepEqual(got, []int64{second, other}) {
+		t.Fatalf("after failing again = %v", got)
+	}
+
+	// Once the file is downloaded, no failure of it is left.
+	h.fake.SetResult(url("a.zip"), downloads.GetResult{})
+	if _, err := h.q.Retry(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	h.waitStatus(first, downloads.StatusCompleted)
+	if got := unresolved(h); !reflect.DeepEqual(got, []int64{other}) {
+		t.Fatalf("after downloading = %v", got)
+	}
+}
+
 func TestItemFailures(t *testing.T) {
 	h := newHarness(t)
 	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{
@@ -300,6 +367,10 @@ func TestItemFailures(t *testing.T) {
 	}
 	if d.FinishedAt == nil || d.Counts.Failed != 3 || d.Counts.Completed != 1 || d.DoneBytes != 10 {
 		t.Fatalf("download = %+v", d.Summary)
+	}
+	// Each code once, in item order.
+	if want := []string{downloads.ErrorLinkUnavailable, downloads.ErrorMegaFailed}; !reflect.DeepEqual(d.ErrorCodes, want) {
+		t.Fatalf("error codes = %v, want %v", d.ErrorCodes, want)
 	}
 }
 
@@ -673,6 +744,10 @@ func TestList(t *testing.T) {
 	page, _ = h.q.List(ctx, downloads.ListParams{View: downloads.ViewHistory, WorkCode: "RJ09999999", Page: 1, PageSize: 50})
 	if page.Total != 0 || page.Items == nil {
 		t.Fatalf("unknown work = %+v", page)
+	}
+	page, _ = h.q.List(ctx, downloads.ListParams{View: downloads.ViewHistory, Status: downloads.StatusFailed, Page: 1, PageSize: 50})
+	if page.Total != 1 || page.Items[0].ID != ids[1] {
+		t.Fatalf("failed history = %+v", page)
 	}
 	page, _ = h.q.List(ctx, downloads.ListParams{View: downloads.ViewHistory, Page: 2, PageSize: 1})
 	if page.Total != 2 || len(page.Items) != 1 || page.Items[0].ID != ids[0] {
