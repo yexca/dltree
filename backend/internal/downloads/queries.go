@@ -422,10 +422,12 @@ func (q *Queue) Status(ctx context.Context) (QueueStatus, error) {
 	return st, nil
 }
 
-// pendingBytes is what queued and running items still have to fetch.
+// pendingBytes is what queued and running items still have to fetch. Like
+// works.GetOverview it adds with TOTAL, so huge sizes stop at the largest int64
+// instead of failing.
 func (q *Queue) pendingBytes(ctx context.Context, tx queryer) (int64, error) {
 	var total int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(size_bytes), 0) FROM download_items
+	err := tx.QueryRowContext(ctx, `SELECT CAST(TOTAL(size_bytes) AS INTEGER) FROM download_items
 		WHERE status IN ('queued', 'running')`).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("downloads: pending bytes: %w", err)
