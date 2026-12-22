@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -182,6 +183,20 @@ func TestOverview(t *testing.T) {
 	}
 	if o.Index.Revision != 2 || o.Index.EntryCount != 3 || o.Index.UpdatedAt == nil || *o.Index.UpdatedAt != "2026-01-02T00:00:30Z" {
 		t.Fatalf("index = %+v", o.Index)
+	}
+}
+
+// Link sizes come from the workbook unchecked, so their sum may not fit.
+func TestOverviewHugeSizes(t *testing.T) {
+	db := workstest.OpenDB(t)
+	imp := workstest.AddImport(t, db, workstest.Import{})
+	for _, code := range []string{"RJ01000001", "RJ01000002"} {
+		workstest.AddWork(t, db, workstest.Work{Code: code, ImportID: imp, Links: []workstest.Link{
+			{FileName: "a.zip", URL: "https://mega.example/file/" + code, Size: math.MaxInt64}}})
+	}
+	o, err := works.GetOverview(context.Background(), db)
+	if err != nil || o.Links.Active != 2 || o.Links.ActiveBytes != math.MaxInt64 {
+		t.Fatalf("overview links = %+v, %v", o.Links, err)
 	}
 }
 

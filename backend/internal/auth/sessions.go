@@ -5,6 +5,7 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -35,8 +36,8 @@ const (
 // ErrWrongPassword means the password did not match.
 var ErrWrongPassword = errors.New("auth: wrong password")
 
-// Sessions manages admin sessions in admin_sessions. Only the SHA-256 hash of
-// a session id is stored.
+// Sessions manages admin sessions in admin_sessions. A session id is stored
+// only as a hash that also covers the password (hashID).
 type Sessions struct {
 	db       *store.DB
 	password string
@@ -79,7 +80,7 @@ func (s *Sessions) Create(ctx context.Context) (id string, expires time.Time, er
 	expires = now.Add(SessionTTL)
 	_, err = s.db.Write.ExecContext(ctx,
 		`INSERT INTO admin_sessions(id_hash, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?)`,
-		hashID(id), store.Timestamp(now), store.Timestamp(now), store.Timestamp(expires))
+		s.hashID(id), store.Timestamp(now), store.Timestamp(now), store.Timestamp(expires))
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("auth: create session: %w", err)
 	}
@@ -102,7 +103,7 @@ func (s *Sessions) Validate(ctx context.Context, id string) (Validation, error) 
 	if id == "" {
 		return Validation{}, nil
 	}
-	h := hashID(id)
+	h := s.hashID(id)
 	var lastSeen, expires string
 	err := s.db.Read.QueryRowContext(ctx,
 		`SELECT last_seen_at, expires_at FROM admin_sessions WHERE id_hash = ?`, h).Scan(&lastSeen, &expires)
@@ -163,7 +164,7 @@ func (s *Sessions) Delete(ctx context.Context, id string) error {
 	if id == "" {
 		return nil
 	}
-	if _, err := s.db.Write.ExecContext(ctx, `DELETE FROM admin_sessions WHERE id_hash = ?`, hashID(id)); err != nil {
+	if _, err := s.db.Write.ExecContext(ctx, `DELETE FROM admin_sessions WHERE id_hash = ?`, s.hashID(id)); err != nil {
 		return fmt.Errorf("auth: delete session: %w", err)
 	}
 	return nil
@@ -178,7 +179,12 @@ func (s *Sessions) DeleteExpired(ctx context.Context) (int64, error) {
 	return res.RowsAffected()
 }
 
-func hashID(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(sum[:])
+// hashID is the lowercase hex HMAC-SHA-256 of the password, keyed with the
+// session id. A session made under another password has another hash, so
+// changing the password ends every session. The key is 32 random bytes that
+// are stored nowhere, so a row gives no way to guess the password.
+func (s *Sessions) hashID(id string) string {
+	mac := hmac.New(sha256.New, []byte(id))
+	mac.Write([]byte(s.password))
+	return hex.EncodeToString(mac.Sum(nil))
 }

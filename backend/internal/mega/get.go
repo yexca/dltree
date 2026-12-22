@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -25,7 +24,7 @@ type GetProblem string
 const (
 	GetOK              GetProblem = ""
 	GetQuota           GetProblem = "quota"            // transfer quota exceeded
-	GetUnavailable     GetProblem = "unavailable"      // MEGAcmd missing or its server not answering
+	GetUnavailable     GetProblem = "unavailable"      // MEGAcmd missing, not supported here, or its server not answering
 	GetLinkUnavailable GetProblem = "link_unavailable" // removed link, wrong key, malformed link
 	GetFailed          GetProblem = "failed"           // any other non-zero exit
 )
@@ -97,27 +96,24 @@ func (c *Client) Get(ctx context.Context, url, dir string) (GetResult, error) {
 	if !isPublicLink(url) {
 		return GetResult{ExitCode: -1, Problem: GetLinkUnavailable, Message: "The link is not a MEGA link."}, nil
 	}
-	path, ok := c.resolve("get")
-	if !ok {
-		return GetResult{ExitCode: -1, Problem: GetUnavailable, Message: "MEGAcmd is not installed."}, nil
-	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	out := &watchBuffer{marker: []byte(quotaMarker), found: make(chan struct{})}
 	// "--" ends MEGAcmd's options; the URL and the directory follow.
-	cmd := exec.CommandContext(runCtx, path, "--", url, dir)
+	cmd, err := c.command(runCtx, "get", "--", url, dir)
+	if err != nil {
+		return GetResult{ExitCode: -1, Problem: GetUnavailable, Message: startProblem(err)}, nil
+	}
+	out := &watchBuffer{marker: []byte(quotaMarker), found: make(chan struct{})}
 	cmd.Stdout = out // one writer for both streams keeps their order
 	cmd.Stderr = out
-	cmd.WaitDelay = waitDelay
-	ownProcessGroup(cmd)
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return GetResult{ExitCode: -1, Problem: GetUnavailable, Message: "MEGAcmd could not be started."}, nil
+		return GetResult{ExitCode: -1, Problem: GetUnavailable, Message: startProblem(err)}, nil
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

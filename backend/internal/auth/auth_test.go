@@ -83,6 +83,22 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 }
 
+func TestPasswordChangeEndsSessions(t *testing.T) {
+	db := workstest.OpenDB(t)
+	ctx := context.Background()
+	id, _, err := auth.NewSessions(db, "example-old").Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := auth.NewSessions(db, "example-new").Validate(ctx, id); err != nil || v.Valid {
+		t.Fatalf("session after a password change = %+v, %v", v, err)
+	}
+	// A restart with the same password keeps it.
+	if v, err := auth.NewSessions(db, "example-old").Validate(ctx, id); err != nil || !v.Valid {
+		t.Fatalf("session after a restart = %+v, %v", v, err)
+	}
+}
+
 func TestSessionRefreshGivesUpWhileWriterIsBusy(t *testing.T) {
 	db := workstest.OpenDB(t)
 	ctx := context.Background()

@@ -36,7 +36,9 @@ type IndexState struct {
 
 // GetOverview reads the counts in one read transaction. Links count the
 // active links of active works, from the per-work totals the sync engine
-// keeps.
+// keeps. TOTAL adds the bytes as floats, exact up to 2^53, because SUM fails
+// when the workbook's sizes overflow an integer; the cast stops at the largest
+// int64.
 func GetOverview(ctx context.Context, db *store.DB) (Overview, error) {
 	var o Overview
 	tx, err := db.Read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -48,7 +50,7 @@ func GetOverview(ctx context.Context, db *store.DB) (Overview, error) {
 		COALESCE(SUM(is_deleted = 0), 0),
 		COALESCE(SUM(is_deleted = 1), 0),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_count END), 0),
-		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN link_bytes END), 0),
+		CAST(TOTAL(CASE WHEN is_deleted = 0 THEN link_bytes END) AS INTEGER),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN par2_link_count END), 0),
 		COALESCE(SUM(CASE WHEN is_deleted = 0 THEN downloaded_link_count END), 0),
 		COALESCE(MAX(changed_revision), 0)

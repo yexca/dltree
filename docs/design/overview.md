@@ -83,8 +83,10 @@ browser (React SPA)        Kikoto (dltree source)
 
 ```text
 backend/
-  cmd/dltree/            main.go (dispatch), serve.go, import.go
-  migrations/            0001_init.sql, 0002_downloads.sql, 0003_par2.sql, embedded by migrations.go
+  cmd/dltree/            main.go (dispatch), serve.go, import.go, healthcheck.go,
+                         downloads.go and mega_transfers.go (MEGAcmd for the server and the queue)
+  migrations/            0001_init.sql, 0002_downloads.sql, 0003_par2.sql, 0004_work_types.sql,
+                         embedded by migrations.go
   internal/
     buildinfo/           version string set by -ldflags
     config/              environment configuration
@@ -102,6 +104,9 @@ backend/
     archtest/            test that enforces the dependency direction below
 frontend/                React + TypeScript + Vite + Tailwind SPA
 docs/design/             these design documents
+scripts/                 sensitive-data check and its tests
+.github/workflows/       continuous integration
+.githooks/               optional pre-commit hook
 Dockerfile, docker-compose.yml, Makefile, VERSION
 ```
 
@@ -121,11 +126,12 @@ Every setting is an environment variable. The defaults suit the container.
 | --- | --- | --- |
 | `DLTREE_HTTP_ADDR` | `0.0.0.0:7648` | Listen address. |
 | `DLTREE_CONFIG_DIR` | `/config` | Database and other durable state. |
-| `DLTREE_CACHE_DIR` | `/cache` | Uploads in progress; safe to delete while stopped. |
+| `DLTREE_CACHE_DIR` | `/cache` | Uploads and temporary files of a running import; safe to delete while stopped. |
 | `DLTREE_DOWNLOADS_DIR` | `/downloads` | Downloaded files, and `.dltree-partial/` for files in transfer. |
 | `DLTREE_DB_PATH` | `$DLTREE_CONFIG_DIR/dltree.db` | SQLite database. |
 | `DLTREE_STATIC_DIR` | `/app/static` | Built web assets. Empty disables the UI. |
 | `DLTREE_ADMIN_PASSWORD` | empty | When set, the web UI and `/api/*` need a sign-in. |
+| `DLTREE_ALLOWED_HOSTS` | empty | Host names, separated by commas, that open the web UI while no password is set, beside `localhost` and IP addresses; see [Security Model](#security-model). Each is a bare name (`nas.example`): a scheme, port, path, or wildcard stops the start. |
 | `DLTREE_INDEX_TOKEN` | empty | An extra Work Index token from the environment, beside the ones created in the UI. |
 | `DLTREE_UPLOAD_MAX_MB` | `512` | Largest accepted upload. |
 | `DLTREE_MEGACMD_DIR` | empty | Directory that holds the `mega-*` commands; empty searches `PATH`. |
@@ -145,14 +151,27 @@ and points the directories (downloads included) under `./.dev/`.
   `DLTREE_ADMIN_PASSWORD` it is open, and the compose file publishes the port
   on `127.0.0.1` only. Kikoto reaches DLTree over a shared Docker network or the
   LAN.
+- While no password is set, `/api/*` answers, reads included, only when the
+  request's `Host` is `localhost`, a name under `.localhost`, an IP address, or
+  a name in `DLTREE_ALLOWED_HOSTS`, on any port. Any other name is
+  `403 host_not_allowed`, so **opening the web UI by a DNS name, such as a LAN
+  name or a reverse proxy's, needs a password or an entry in
+  `DLTREE_ALLOWED_HOSTS`**. This blocks DNS rebinding: a web page whose own name
+  is made to resolve to DLTree's address is same-origin with it, so it passes
+  the origin check below and can read the answers, but it cannot hide its name.
+  With a password the check is off, because such a page has no session cookie.
+  The Work Index API, `/healthz`, and the static files answer under any name;
+  Kikoto uses whatever name reaches DLTree.
 - Every mutating `/api/*` request (any method but `GET`, `HEAD`, `OPTIONS`) must
   carry `X-DLTree-Request: 1`, and when an `Origin` header is present it must
   match the request host. This blocks cross-site form posts even with no
   password set. Failures are `403 forbidden`.
 - Admin sessions: a random 32-byte id in the `dltree_session` cookie
-  (`HttpOnly`, `SameSite=Strict`, `Path=/`), stored only as a SHA-256 hash, 30
-  days sliding expiry. The password is compared in constant time. Sign-in
-  attempts are throttled per client address (5 a minute).
+  (`HttpOnly`, `SameSite=Strict`, `Path=/`), 30 days sliding expiry. The
+  database holds only the HMAC-SHA-256 of the password keyed with that id, so
+  changing `DLTREE_ADMIN_PASSWORD` ends every session. The password is compared
+  in constant time. Sign-in attempts are throttled per client address (5 a
+  minute).
 - The Work Index API never returns MEGA URLs, file names, or paths. Its
   `message` fields never carry tokens or paths.
 - The MEGA password is passed to `mega-login` as an argument, never logged, and
@@ -163,7 +182,8 @@ and points the directories (downloads included) under `./.dev/`.
 - Download folders come from the template only, rendered segment by segment,
   so no work field can reach outside `DLTREE_DOWNLOADS_DIR`.
 - Fixtures and docs use synthetic codes (`RJ01000001`) and reserved domains
-  (`mega.example`). Never commit a real workbook, database, or MEGA session.
+  (`mega.example`). Never commit a real workbook, database, or MEGA session;
+  the [sensitive-data check](deployment.md#sensitive-data-check) refuses them.
 
 ## Decisions
 
@@ -175,6 +195,7 @@ and points the directories (downloads included) under `./.dev/`.
 | Download queue in SQLite, import jobs in memory | A download queue runs for hours and must outlive a restart; an import is one short job whose history is already in `imports`. |
 | One blocking `mega-get` per file, each into its own staging directory | DLTree owns order, concurrency, and cancellation; a per-item destination identifies its MEGAcmd transfer and keeps partial files out of the library. |
 | Downloads never touch `changed_revision` | The Work Index API answers what the workbook says, not what is on disk. |
-| In-memory jobs, durable `imports` rows | A job is only the live progress view; history and errors live in the database. A server restart marks a `running` import row `failed`. |
+| In-memory jobs, durable `imports` rows | A job is only the live progress view; history and errors live in the database. The row of an import whose process ended is marked `failed`. |
+| A file lock tells a live import from a dead one | The operating system drops it with the process, however that ends; a process id or a heartbeat can be wrong. See [Import Lock](data-model.md#import-lock). |
 | One process serves both APIs | One container, one port. Different auth on each prefix. |
 | Polling for job progress | A 1-second poll is enough for one import at a time and avoids SSE plumbing through proxies. |

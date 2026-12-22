@@ -271,8 +271,9 @@ to `/sign-in` and back to the page afterwards.
 - Downloads: concurrent downloads (1 to 8), folder template (mono text input
   with the variables as buttons that insert themselves, and a live preview
   from `GET /api/downloads/folder-preview`, debounced 250 ms, showing the
-  rendered folder or the validation message), minimum free space (GB), and
-  Save. Each card saves only its own section.
+  rendered folder or the validation message), minimum free space (in GB, with
+  enough decimals to keep the stored megabytes), and Save. Each card saves only
+  its own section.
 - About: version.
 
 ### Sign-in
@@ -287,7 +288,7 @@ frontend/src/
   pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Settings, SignIn
   features/     works/ (list state <-> URL, table, drawer, selection), imports/ (upload, job polling),
                 downloads/ (queue polling, progress, request dialog), overview/ (attention list),
-                mega/ (account card, sign-in dialog)
+                mega/ (account card, sign-in dialog), settings/ (minimum free space units)
   components/   page parts shared across pages (page header, detail rows, copy button); ui/ primitives copied from Kikoto
   lib/          api client (fetch wrapper, X-DLTree-Request header, error type), hooks (useQuery, usePolling,
                 useInterval), format (bytes, dates, numbers), i18n setup
@@ -306,10 +307,13 @@ frontend/src/
   Node 24 (`.nvmrc`).
 - Tests (Vitest): the works URL-state parser and serializer, the byte and date
   formatters, the API error mapping, the works selection (page toggle, the
-  500 cap, removal after a request), the drawer's default file selection, and
-  the download status shown while the queue is paused.
+  500 cap, removal after a request), the drawer's default file selection, the
+  download status shown while the queue is paused, and the minimum free space
+  units.
   No browser tests.
 - Dev: `npm run dev` serves on 127.0.0.1:5173 and proxies `/api` and
-  `/work-index` to `127.0.0.1:7648`. `VITE_MOCK=1` turns on a dev-only mock of
-  the Admin API (a Vite plugin with synthetic data) so the UI can be built
-  before the server lands; the mock never ships in the build.
+  `/work-index` to `127.0.0.1:7648`, keeping the browser's `Host` for the
+  server's [host and origin checks](overview.md#security-model).
+  `VITE_MOCK=1` turns on a dev-only mock of the Admin API (a Vite plugin with
+  synthetic data) so the UI can be built before the server lands; the mock
+  never ships in the build.

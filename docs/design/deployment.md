@@ -8,9 +8,7 @@ Multi-stage `Dockerfile` at the repository root. The two build stages run on
 the build host's platform (`--platform=$BUILDPLATFORM`) and cross-compile, so
 only the runtime stage differs per target platform.
 
-1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`). When
-   `frontend/package.json` does not exist the stage leaves an empty `dist/`,
-   so the image builds without the web UI.
+1. `node:24-bookworm` builds `frontend/` (`npm ci`, `npm run build`).
 2. `golang:1.27-bookworm` builds `backend/cmd/dltree` with `CGO_ENABLED=0`,
    `-trimpath`, and `-ldflags "-s -w -X .../internal/buildinfo.Version=$(cat VERSION)"`.
 3. `debian:bookworm-slim` runtime: `ca-certificates`, `tini`, and `megacmd`
@@ -44,9 +42,70 @@ only the runtime stage differs per target platform.
 
 | Target | Does |
 | --- | --- |
-| `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another. |
+| `make docker-build` | `docker build -t $(DOCKER_IMAGE) .` for the host platform; `DOCKER_PLATFORM=linux/amd64` builds another, and `DOCKER_BUILD_FLAGS` adds options. |
 | `make docker-build-multiarch` | `docker buildx build` for `linux/amd64,linux/arm64` into the build cache (nothing loaded or pushed). |
 | `make smoke` | Builds the image, runs it on a free `127.0.0.1` port with tmpfs `/config`, `/cache`, `/downloads`, and `/root/.megaCmd` and `DLTREE_INDEX_TOKEN` set, waits up to 60 seconds for Docker's health check, checks `GET /healthz` (`200`), `GET /api/session` (`200`), `GET /work-index/v1/health` without a token (`401`) and with it (`200`), `GET /api/downloads/queue` (`200` with `available: true`), then removes the container. It prints the container log when a check fails. |
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every pull request and on every push to
+`main`. Its four jobs run in parallel on `ubuntu-24.04`:
+
+| Job | Runs | Cached |
+| --- | --- | --- |
+| Sensitive data | `make sensitive-check`, `make sensitive-check-history` | nothing |
+| Backend | `make backend-check` | Go modules and build cache, by `backend/go.sum` |
+| Frontend | `make frontend-install`, `make frontend-check`, `make frontend-build` | npm downloads, by `frontend/package-lock.json` |
+| Image | `make smoke`, which builds the image | layers of the final image, by `Dockerfile` and week |
+
+- Go comes from `backend/go.mod` and Node from `.nvmrc`.
+- The workflow can only read the repository. It uses no secrets, publishes no
+  image, and deploys nothing. Actions are pinned to a commit, with the release
+  in a comment.
+- The image cache is a directory written by a `docker-container` builder. It
+  mostly saves the MEGAcmd install; the week in its key brings in new Debian
+  and MEGAcmd packages.
+- The performance tests stay out of CI. They compare elapsed time on 100,000
+  rows with fixed limits (150 ms for a query, 60 seconds for an import), and
+  the speed of a shared runner varies too much for a failure to mean something.
+  Run `make backend-test-full` by hand when a change touches the importer or
+  the work queries.
+
+## Sensitive-Data Check
+
+`scripts/check-sensitive.mjs` refuses real data in Git. It needs only Node and
+Git. CI and the hook run the same script:
+
+| Command | Checks |
+| --- | --- |
+| `make sensitive-check` | The script's own tests, then every file in the index: what the next commit holds, also when `.gitignore` was bypassed. |
+| `make sensitive-check-history` | Every file version and commit message reachable from `HEAD`, so a file that a later commit deletes is found too. `REVS=--branches` checks all local branches. |
+
+| Rule | Refuses |
+| --- | --- |
+| `workbook` | Excel and OpenDocument spreadsheets by name; any ZIP or OLE file by its first bytes |
+| `database` | `.db`, `.sqlite`, and `.sqlite3` files with their `-wal`, `-shm`, and `-journal` files by name; the same formats by their first bytes |
+| `env-secret` | `.env` files other than `.env.example`; `DLTREE_ADMIN_PASSWORD` or `DLTREE_INDEX_TOKEN` with a value, unless the value is a variable or starts with `example` |
+| `mega-session` | `.megaCmd/`, `config/mega/`, and MEGAcmd's `session`, configuration, log, and cache files by name; a session string in any file |
+| `mega-link` | A MEGA file or folder link, or a handle and key without the host. Accepted are links on `mega.example` and handles and keys that repeat one character (`AAAAAAAA`) or are one of the placeholders listed in the script, such as `HANDLE01` |
+
+A finding names the file, the line, the rule, and in the history the commit.
+It never shows the matched text, because CI logs may be public. The check does
+not recognize real titles, circles, work codes, or email addresses, nor data
+inside other archives, so review still has to.
+
+The pre-commit hook is optional. Enable it once per clone, for all its
+worktrees:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`git config --unset core.hooksPath` turns it off.
+
+When the history check finds something real, treat it as leaked: revoke the
+MEGA link, session, or password first. Deleting the file in a new commit
+leaves it in the history, so remove the commit before it is pushed.
 
 ## MEGAcmd
 
@@ -107,6 +166,21 @@ MEGAcmd's quoting cannot carry is a `"` in `DLTREE_DOWNLOADS_DIR`; downloads
 are unavailable then. [Downloads](downloads.md#megacmd-facts-to-confirm)
 lists the facts these rest on and the ones a real link must still settle.
 
+### Native Windows
+
+MEGA works only in the Docker image or on Linux. When `dltree` itself runs on
+Windows (local development; Docker Desktop is not this case), it runs no
+`mega-*` command at all, whether or not MEGAcmd is installed. There the
+commands are `.bat` files, so `cmd.exe` runs them and interprets characters
+such as `&` and `>` in their arguments, and a link from a workbook or a MEGA
+password could run any command. `internal/mega` refuses where it looks a
+command up, which every command goes through.
+
+The server starts, and imports, browsing, settings, and the Work Index API
+work. MegaStatus has `installed: false`, every command `null`, and the reason
+in `message`; sign-in and sign-out answer `503 mega_unavailable` with it; and
+downloads are [unavailable](downloads.md#unavailable).
+
 ### Fake MEGAcmd
 
 `backend/internal/mega/testdata/fake-megacmd/` holds bash `mega-*` scripts
@@ -115,7 +189,9 @@ what goes wrong (`size-50000000-slow`, `gone`, `quota`, ...), transfers
 outlive their `mega-get` clients, and `mega-transfers` lists and cancels them.
 Login and status answer with MEGAcmd's texts, and a password names the
 failure (`wrongpassword`, `unconfirmed...`, `mfa-...`). Every `internal/mega`
-test uses it. Its README describes it. To run the image against it:
+test that runs a command uses it, and is skipped on Windows; there, tests put
+`mega-*.bat` files in `PATH` and check that none runs. Its README describes it.
+To run the image against it:
 
 ```bash
 docker run --rm -p 127.0.0.1:7648:7648 \
@@ -136,7 +212,9 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
+      DLTREE_ALLOWED_HOSTS: ${DLTREE_ALLOWED_HOSTS:-}
       DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
+      DLTREE_SESSION_COOKIE_SECURE: ${DLTREE_SESSION_COOKIE_SECURE:-false}
       DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
     volumes:
       - ./config:/config
@@ -151,7 +229,8 @@ services:
 - `./config` holds the database and, under `mega/`, the MEGAcmd session, which
   gives access to the MEGA account without the password. Protect it like a
   credential.
-- `./cache` holds uploads while they import.
+- `./cache` holds uploads and the temporary files of a running import: the
+  unzipped workbook, up to 2 GiB, and its rows. One DLTree uses it at a time.
 - On Docker Desktop for Windows, a bind mount from a Windows folder is far
   slower than a named volume: a 100,000-row import takes about 15 seconds on a
   named volume and over two minutes on the bind mount. There, use named volumes
@@ -165,7 +244,27 @@ services:
   are written as root.
 - `.env.example` lists the variables above with comments.
 
+### Opening The Web UI By Name
+
+`http://localhost:7648` and any IP address work as they are. Under a DNS name
+(a LAN name such as `nas.example`, or a reverse proxy's name) the page loads,
+but every request it makes is refused with `403 host_not_allowed` until one of
+these is set:
+
+- `DLTREE_ADMIN_PASSWORD`, which allows every name. Prefer it whenever anyone
+  else can reach the port.
+- `DLTREE_ALLOWED_HOSTS=nas.example`, for a setup that stays without a password,
+  for example behind a reverse proxy that signs users in itself. Separate
+  several names with commas.
+
+A reverse proxy must forward the browser's `Host` header unchanged, because
+writes also compare it with `Origin`. `X-Forwarded-Host` is not read. The
+[Security Model](overview.md#security-model) gives the reason for the check.
+
 ### Reaching DLTree From Kikoto
+
+The Work Index API answers under any host name, so neither variable above is
+needed for the name in Kikoto's base URL.
 
 - Same host, both in Docker: put both services on one network (an external
   network both compose files join) and set Kikoto's base URL to
@@ -187,7 +286,9 @@ services:
    `DLTREE_DOWNLOADS_DIR`; a failure only makes downloads
    [unavailable](downloads.md#unavailable).
 2. Open the database and apply pending migrations.
-3. Mark `running` imports `failed` with `interrupted`, read the
+3. Mark imports whose process ended `failed` with `interrupted` and delete the
+   temporary files they left, unless an import is running
+   ([Import Lock](data-model.md#import-lock)); read the
    [voice actor credits file](data-model.md#voice-actor-credits-file), then
    bring stored [voice actors](data-model.md#voice-actors) in line with the
    split rule.
@@ -210,4 +311,5 @@ docker compose exec dltree mega-whoami
 
 `dltree import` flags: `--no-full-sync`, `--allow-large-removal`. It prints
 progress on stderr and the result summary on stdout, and exits non-zero when
-the import fails.
+the import fails. A killed import changes nothing and does not block the next
+one.

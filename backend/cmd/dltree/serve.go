@@ -21,11 +21,17 @@ import (
 	"github.com/yexca/dltree/backend/internal/jobs"
 	"github.com/yexca/dltree/backend/internal/store"
 	"github.com/yexca/dltree/backend/internal/workindex"
+	"github.com/yexca/dltree/backend/internal/works"
 )
 
 // shutdownBudget bounds a graceful stop; Docker waits 30 seconds and the spec
 // promises 20.
 const shutdownBudget = 18 * time.Second
+
+// importSweep is how often serve looks for an import whose process ended, such
+// as a killed "dltree import". Until its row ends, the API refuses uploads and
+// changes to the download queue.
+const importSweep = 15 * time.Second
 
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -70,8 +76,8 @@ func serve(ctx context.Context) error {
 	}
 	defer db.Close()
 
-	// 3. Imports a previous process left running.
-	if n, err := importer.RecoverInterrupted(ctx, db); err != nil {
+	// 3. Imports whose process ended before they did, and their files.
+	if n, err := importer.RecoverInterrupted(ctx, db, cfg.CacheDir); err != nil {
 		return fmt.Errorf("recover interrupted imports: %w", err)
 	} else if n > 0 {
 		slog.Warn("marked interrupted imports failed", "count", n)
@@ -109,7 +115,7 @@ func serve(ctx context.Context) error {
 
 	// 6. Listen before starting background download work so a bind failure
 	// returns cleanly without racing db.Close().
-	jobManager := jobs.NewManager(jobs.DBImporter{DB: db})
+	jobManager := jobs.NewManager(jobs.DBImporter{DB: db, TempDir: cfg.CacheDir})
 	workIndex := workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"})
 	handler := httpapi.New(httpapi.Options{
 		DB:             db,
@@ -122,6 +128,7 @@ func serve(ctx context.Context) error {
 		UploadsDir:     cfg.UploadsDir(),
 		UploadMaxBytes: cfg.UploadMaxBytes,
 		CookieSecure:   cfg.SessionCookieSecure,
+		AllowedHosts:   cfg.AllowedHosts,
 		EnvIndexToken:  cfg.IndexToken != "",
 		Version:        buildinfo.Version,
 	})
@@ -143,7 +150,17 @@ func serve(ctx context.Context) error {
 	slog.Info("dltree listening", "addr", ln.Addr().String(), "version", buildinfo.Version,
 		"auth_required", cfg.AuthRequired())
 
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	defer stopSweep()
+	sweepDone := make(chan struct{})
+	go func() {
+		defer close(sweepDone)
+		sweepImports(sweepCtx, db, cfg.CacheDir, importSweep)
+	}()
+
 	waitBackground := func() {
+		stopSweep()
+		<-sweepDone
 		sessions.Wait()
 		if w, ok := workIndex.(interface{ Wait() }); ok {
 			w.Wait()
@@ -189,6 +206,32 @@ func serve(ctx context.Context) error {
 	}
 	slog.Info("stopped")
 	return nil
+}
+
+// sweepImports ends the rows of dead imports, and deletes their files in
+// tempDir, until ctx ends. It takes the import lock only when a row is running, so it never stands in the way of an
+// import that starts.
+func sweepImports(ctx context.Context, db *store.DB, tempDir string, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		n := 0
+		running, err := works.ImportRunning(ctx, db)
+		if err == nil && running {
+			n, err = importer.RecoverInterrupted(ctx, db, tempDir)
+		}
+		switch {
+		case err != nil && ctx.Err() == nil:
+			slog.Warn("look for interrupted imports", "err", err)
+		case n > 0:
+			slog.Warn("marked interrupted imports failed", "count", n)
+		}
+	}
 }
 
 // clearDir deletes every entry in dir and returns how many it deleted.

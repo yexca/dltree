@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
+
+	"github.com/yexca/dltree/backend/internal/store"
 )
 
 func writeCLIWorkbook(t *testing.T, codes ...string) string {
@@ -70,6 +73,20 @@ func TestImportCommand(t *testing.T) {
 	}
 	if code, stdout, _ = runImportCLI(t, "--allow-large-removal", one); code != 0 || !strings.Contains(stdout, "removed:") {
 		t.Fatalf("allow large removal: exit %d\n%s", code, stdout)
+	}
+
+	// A row a killed import left running does not stop the next one.
+	db, err := store.Open(context.Background(), filepath.Join(dir, "dltree.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Write.Exec(`INSERT INTO imports(source_kind, source_name, trigger, full_sync, status, started_at)
+		VALUES ('xlsx', 'Example workbook.xlsx', 'cli', 1, 'running', '2026-01-01T00:00:00Z')`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr = runImportCLI(t, one); code != 0 || !strings.Contains(stdout, "import 6 completed") {
+		t.Fatalf("after a killed import: exit %d\n%s%s", code, stdout, stderr)
 	}
 
 	other := filepath.Join(dir, "notes.txt")

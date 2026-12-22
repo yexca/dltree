@@ -2,7 +2,9 @@ import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type PluginOption } from "vite";
 
-const backend = "http://127.0.0.1:7648";
+// Given only a URL, Vite's proxy rewrites Host to it. The server refuses a write
+// whose Origin does not match its Host, so the browser's Host has to reach it.
+const backend = { target: "http://127.0.0.1:7648", changeOrigin: false };
 
 export default defineConfig(async ({ command }) => {
   const plugins: PluginOption[] = [react()];

@@ -81,7 +81,7 @@ still counts toward `link_count` and `link_bytes`.
 | `folder` | Rendered folder, relative to `DLTREE_DOWNLOADS_DIR`, `/`-separated. Fixed when the row is created. |
 | `status` | `queued`, `running`, `completed`, `failed`, `canceled`; follows the items. |
 | `total_bytes` | Sum of the items' `size_bytes`. |
-| `created_at`, `started_at`, `finished_at` | Created; first item of the current run started (`NULL` before that); no item active any more. A retry of a finished download clears the last two. |
+| `created_at`, `started_at`, `finished_at` | Created; first item of the current run started (`NULL` before that); latest `finished_at` of its items (`NULL` while one is active). A retry of a finished download clears the last two. |
 
 `download_items`:
 
@@ -166,7 +166,9 @@ startup for every work whose raw text holds a slash, and rewrite those that
 differ. Listed works that change move to a new revision, recorded as a
 completed `imports` row with source name `Voice actor cleanup`; removed works
 are rewritten without moving. Joined names that no work uses any more are
-deleted. When every work agrees, nothing is written.
+deleted. When every work agrees, nothing is written. Nothing is written while
+an import runs either, for the reason given under
+[Index Revision](#index-revision); the next start does it.
 
 ### Voice Actor Credits File
 
@@ -262,19 +264,27 @@ it takes a new revision by inserting a completed `imports` row (source name
    a legacy database; anything else returns `ErrUnsupportedFile` and records
    nothing (the upload handler sniffs first and answers `415`). Hash and size
    it.
-2. In one short transaction, refuse with `ErrImportRunning` if any `imports`
-   row is `running`; otherwise insert this import as `running` and commit. From
-   here on, every outcome ends the row as `completed` or `failed`. Before that
-   transaction, `Run` also refuses at once when an import already runs on the
-   same `*store.DB` in this process, or when the read pool sees a `running`
-   row, so a second import never waits for the writer an import holds.
+2. Take the [import lock](#import-lock), or refuse at once with
+   `ErrImportRunning`; a second import never waits for the first. Mark rows
+   that dead imports left `running` as `failed`, then insert this import as
+   `running`. From here on, every outcome ends the row as `completed` or
+   `failed`, and the lock is released after that.
    The first progress report (phase `reading`) carries the new import id.
-3. Open the source and check its headers or schema. Failure ends the import as
-   `failed` with `unreadable_file` or `missing_columns`.
-4. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
-   active works first (`active_before`). For each source row:
-   - Parse and normalize; write row errors to `import_errors` (at most 50,000
-     per import; later errors are only counted).
+3. Make a temporary directory, `dltree-import-*` in `DLTREE_CACHE_DIR`, for the
+   parts of a large workbook that are unzipped to disk (at most 2 GiB) and the
+   rows of step 4; it is deleted when the import ends. Open the source and
+   check its headers or schema. Failure ends the import as `failed` with
+   `unreadable_file` or `missing_columns`.
+4. Read every source row, parse and normalize it, and write the result to a
+   file in the temporary directory. No transaction is open meanwhile, so other
+   writers do not wait while a large workbook is parsed. The file keeps the
+   rows out of memory, where those of a large workbook would take hundreds of
+   megabytes. A source with no data rows fails with `empty_source` under full
+   sync.
+5. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
+   active works first (`active_before`). For each row read:
+   - Write its row errors to `import_errors` (at most 50,000 per import; later
+     errors are only counted).
    - New code: insert, with `first_import_id`, `last_import_id`, and
      `changed_revision` set to this import. Bucket: inserted.
    - Known code: always set `last_import_id` and `source_row`. If
@@ -295,38 +305,64 @@ it takes a new revision by inserting a completed `imports` row (source name
      `work_type_raw`, so neither rewriting counts by itself. `sale_date` is
      compared as stored, so one unparsed text replaced by another counts,
      although the API sends `null` for both.
-   - Report progress every 500 rows and check for cancellation. `Total` is
-     the row count a legacy database reports, or for a workbook the last row
-     of the sheet's `<dimension>` minus the header; `0` when the workbook has
-     none (files written by excelize carry only `A1`).
-     An unknown `Total` stays `0` until the last report of the phase, which
-     carries the final row count as both `Done` and `Total`.
    - An inserted work with a non-empty link set counts as a link set change.
-5. Full sync (on by default): the works to remove are the active ones whose
+6. Full sync (on by default): the works to remove are the active ones whose
    `last_import_id` is not this import. If there are any, and
    `allow_large_removal` is off, and `removed * 100 > threshold * active_before`,
    roll back and fail with `large_removal` and the message
    `would remove N of M works (P%)`, where `P` is `N * 100 / M` rounded down.
-   A source with no data rows always fails with `empty_source` under full
-   sync. Otherwise soft-delete them and set `changed_revision`. A removed
-   work's links stay active, so a later restore with the same links is not a
-   link set change. A restore clears `deleted_at`.
-6. Finish inside the same transaction: set `status = completed`, the counts,
+   Otherwise soft-delete them and set `changed_revision`. A removed work's
+   links stay active, so a later restore with the same links is not a link set
+   change. A restore clears `deleted_at`.
+7. Finish inside the same transaction: set `status = completed`, the counts,
    `index_changed` (works whose `changed_revision` is this import), and
    `finished_at`. Commit. The commit of a large import takes seconds (it
    writes the transaction to the WAL and checkpoints it), so `finished_at` is
-   set again right after it, best effort.
-7. Any error after step 2: roll back, then set `status = failed`, `error_code`,
+   set again right after it, best effort. An import whose row is no longer
+   `running` fails here instead and changes nothing.
+8. Any error after step 2: roll back, then set `status = failed`, `error_code`,
    `message`, `finished_at`, with counts left at zero.
 
+Steps 4 and 5 (phases `reading` and `applying`) report progress every 500 rows
+and check for cancellation. While reading, `Total` is the row count a legacy
+database reports, or for a workbook the last row of the sheet's `<dimension>`
+minus the header; `0` when the workbook has none (files written by excelize
+carry only `A1`). An unknown `Total` stays `0` until the last report of the
+phase, which carries the final row count as both `Done` and `Total`. While
+applying, `Total` is that final count.
+
 Error codes on `imports.error_code`: `unreadable_file`, `missing_columns`,
-`empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`. When `serve` starts, it marks every `running` row `failed` with
-`interrupted`.
+`empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`.
 
 Row error types: `missing_work_code`, `duplicate_work_code`,
 `invalid_sale_date_format`, `invalid_size`, `invalid_mega_json`,
 `invalid_mega_group`, `invalid_mega_link_item`. `raw_value` is cut to 2,000
 characters.
+
+### Import Lock
+
+An import can run in the server or in a `dltree import` process, and either can
+be killed at any point, which leaves its row `running`. To tell a dead import
+from a live one, an import holds an exclusive lock from before its row exists
+until the row has its final status. Whoever gets the lock knows that every row
+still `running` is dead, marks it `failed` with `interrupted`, and deletes the
+temporary directories dead imports left in `DLTREE_CACHE_DIR`:
+
+- every import, before it inserts its own row;
+- `serve` and `dltree import` when they start;
+- `serve` every 15 seconds while a row is `running`, so the API stops answering
+  `import_running` soon after an import is killed.
+
+While the lock is held they leave the rows and the directories alone.
+
+The lock is SQLite's file lock, held by an open exclusive transaction on an
+empty database beside the real one, `<database>-import-lock`
+(`store.DB.TryLock`). The operating system drops it when the process ends,
+also on a kill or a container restart, and it works wherever the database file
+itself does. A process id would not survive a container restart, and a
+heartbeat would take a slow or suspended import for a dead one; an import could
+not write one anyway while its own transaction holds the writer. Do not delete
+the file while DLTree runs.
 
 ## Index Revision
 
@@ -340,6 +376,13 @@ transaction, a reader never sees a revision without its time. Right after the
 commit that time moves forward once, to the end of the commit. Import ids only
 grow (`AUTOINCREMENT`), so the revision never decreases and is never reused. An
 import that changes no index-visible field leaves the revision where it was.
+
+An import takes its id before it reads the file and commits its changes under
+that id later. Whatever else takes a revision (the
+[voice actor](#voice-actors) rewrite) therefore checks, inside its own write
+transaction, that no import is `running`. A higher revision committed in
+between would move a syncing client past the import's changes before they
+exist, and it would never see them.
 
 ## Legacy Import
 

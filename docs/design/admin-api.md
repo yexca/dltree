@@ -11,13 +11,19 @@ built against this page; change it first when a shape must change.
   readable English for the UI and never contains paths, tokens, or passwords.
 - Paged lists take `page` (1-based, default 1) and `pageSize` (default 50, 1 to
   200) and return `{ "items": [...], "total": n, "page": p, "pageSize": s }`.
+- While `DLTREE_ADMIN_PASSWORD` is empty, every request, reads included, must
+  name `localhost`, a name under `.localhost`, an IP address, or a name in
+  `DLTREE_ALLOWED_HOSTS` in its `Host` header, with or without a port.
+  Otherwise `403 host_not_allowed`; its `message` names the two variables and
+  does not repeat the header. See the
+  [Security Model](overview.md#security-model).
 - Every mutating request (any method but `GET`, `HEAD`, `OPTIONS`) must send
   `X-DLTree-Request: 1`. A present `Origin` header must match the request host.
   Otherwise `403 forbidden`.
 - With `DLTREE_ADMIN_PASSWORD` set, every `/api/*` route except
   `GET /api/session` and `POST /api/session` needs a valid session cookie;
-  otherwise `401 unauthorized`. The CSRF check runs first, so a mutating
-  request without the header is `403` even when signed out.
+  otherwise `401 unauthorized`. The CSRF check runs before the session check,
+  so a mutating request without the header is `403` even when signed out.
 - An unknown `/api/*` path, or a known path with another method, is
   `404 not_found`.
 - `GET /healthz` (outside `/api`, never authenticated) returns `200 ok` once the
@@ -32,10 +38,11 @@ built against this page; change it first when a shape must change.
   file, which is `404` so a stale hashed asset never turns into HTML.
 
 Common error codes: `invalid_request` (400), `unauthorized` (401),
-`forbidden` (403), `not_found` (404), `import_running` (409),
-`payload_too_large` (413), `unsupported_file` (415), `rate_limited` (429, with
-`Retry-After`), `internal` (500), `downloads_unavailable` (503),
-`insufficient_storage` (507). MEGA routes add their own, listed there.
+`forbidden` (403), `host_not_allowed` (403), `not_found` (404),
+`import_running` (409), `payload_too_large` (413), `unsupported_file` (415),
+`rate_limited` (429, with `Retry-After`), `internal` (500),
+`downloads_unavailable` (503), `insufficient_storage` (507). MEGA routes add
+their own, listed there.
 
 ## Session
 
@@ -285,7 +292,10 @@ filters by `errorType`; `types` always counts every error of the import.
 
 `text/csv; charset=utf-8` with a BOM, `Content-Disposition: attachment;
 filename="import-<id>-errors.csv"`. Columns: `row_number`, `work_code`,
-`error_type`, `message`, `raw_value`.
+`error_type`, `message`, `raw_value`. A `work_code` or `raw_value` that starts
+with `=`, `+`, `-`, `@`, a tab, or a carriage return has an apostrophe (`'`)
+before it, so a spreadsheet app shows it as text instead of running it as a
+formula.
 
 ## Jobs
 
@@ -311,6 +321,7 @@ finished.
 
 `status`: `queued`, `running`, `completed`, `failed`. `progress.phase`:
 `reading`, `applying`, `removing`, `finishing`; `total` may be `null`.
+`reading` and `applying` each count the rows from the start.
 `importId` is `null` until the import row exists (it comes from the first
 progress report). `progress` is `null` until the first report. `error` is
 `{ "code", "message" }` or `null`; a failed import job carries the import's
@@ -514,8 +525,9 @@ answers.
 A missing command is `null`; `installed` is true when `whoami`, `login`, and
 `logout` all resolve. `version` is MEGAcmd's `major.minor.micro`. `version`,
 `email`, and `storage` are `null` when unknown or signed out. `message` carries
-a short readable problem, such as MEGAcmd not being installed or its server
-not answering, and is `null` otherwise.
+a short readable problem, such as MEGAcmd not being installed, its server not
+answering, or DLTree running on
+[native Windows](deployment.md#native-windows), and is `null` otherwise.
 
 ### `GET /api/mega/status`
 
@@ -534,7 +546,7 @@ Returns MegaStatus on success. Errors:
 | 400 | `mega_2fa_required` | The account needs a 2FA code and none was sent. The UI then shows the code field. |
 | 400 | `mega_login_failed` | Wrong credentials, wrong code, or another MEGAcmd refusal; `message` is MEGAcmd's text with the password removed. |
 | 409 | `mega_already_logged_in` | A session exists; sign out first. |
-| 503 | `mega_unavailable` | MEGAcmd is not installed or its server does not start. |
+| 503 | `mega_unavailable` | MEGAcmd is not installed, its server does not start, or DLTree runs on [native Windows](deployment.md#native-windows). |
 | 504 | `mega_timeout` | The command did not finish within 60 seconds. |
 
 ### `POST /api/mega/logout`

@@ -2,6 +2,7 @@ package downloads_test
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -188,6 +189,21 @@ func TestCreateSpaceCheck(t *testing.T) {
 	}
 }
 
+// Link sizes come from the workbook unchecked, so their sum may not fit. The
+// space check still refuses while such items are queued.
+func TestPendingBytesHugeSizes(t *testing.T) {
+	h := newHarness(t)
+	h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.bin", 1), link(1, "b.bin", 1)}})
+	h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{link(0, "c.bin", 1)}})
+	h.createOne("RJ01000001")
+	h.exec(`UPDATE download_items SET size_bytes = ?`, int64(math.MaxInt64))
+	if st := h.status(); st.PendingBytes != math.MaxInt64 || st.Queued != 2 {
+		t.Fatalf("status = %+v", st)
+	}
+	_, err := h.q.Create(context.Background(), []downloads.WorkRequest{{Code: "RJ01000002"}})
+	expectHTTPError(t, err, http.StatusInsufficientStorage, "insufficient_storage")
+}
+
 func TestUnavailable(t *testing.T) {
 	quoted := t.TempDir() + `/with"quote`
 	h := newHarness(t, func(o *downloads.Options) { o.Dir = quoted })
@@ -214,6 +230,12 @@ func TestUnavailable(t *testing.T) {
 	})
 	if ok, msg := missing.q.Availability(); ok || !strings.Contains(msg, "mega-get") {
 		t.Fatalf("mega-get missing = %v %q", ok, msg)
+	}
+	unsupported := newHarness(t, func(o *downloads.Options) {
+		o.GetAvailable = func() error { return downloads.UnavailableError("Not on this platform.") }
+	})
+	if ok, msg := unsupported.q.Availability(); ok || msg != "Not on this platform." {
+		t.Fatalf("platform unsupported = %v %q", ok, msg)
 	}
 }
 

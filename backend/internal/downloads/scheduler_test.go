@@ -1,16 +1,20 @@
 package downloads_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/downloads"
+	"github.com/yexca/dltree/backend/internal/store"
 	"github.com/yexca/dltree/backend/internal/works/workstest"
 )
 
@@ -229,6 +233,7 @@ func TestAutoPauses(t *testing.T) {
 		h.free.Store(100 * mb)
 		h.start()
 		h.waitPaused(downloads.PauseDiskSpace) // 100 - 60 (running) - 60 < 0
+		h.waitStarted(1)
 		if got := h.fake.Started(); len(got) != 1 {
 			t.Fatalf("started = %v", got)
 		}
@@ -632,6 +637,308 @@ func TestCompletionMarksLinks(t *testing.T) {
 	h.db.Read.QueryRow(`SELECT downloaded_link_count FROM works WHERE id = ?`, other).Scan(&count)
 	if count != 0 {
 		t.Fatalf("other work count = %d", count)
+	}
+}
+
+// A CLI import holds the writer from another process, past the busy timeout:
+// what finishes meanwhile is recorded once the import ends.
+func TestOutcomesWaitForAnotherProcess(t *testing.T) {
+	h := newHarness(t)
+	ids := seedQueue(h, 2, true)
+	h.fake.SetResult(url("w2.zip"), downloads.GetResult{ExitCode: 1, Problem: downloads.ProblemQuota})
+	h.start()
+	h.waitStarted(2)
+	h.exec(`PRAGMA busy_timeout = 10`)
+	held := h.holdWriter(true)
+	defer held.Rollback()
+
+	h.fake.Unblock(url("w1.zip"))
+	h.fake.Unblock(url("w2.zip"))
+	h.waitEnded()
+	time.Sleep(200 * time.Millisecond) // several busy timeouts
+	if d := h.get(ids[0]); d.Status != downloads.StatusRunning {
+		t.Fatalf("status while the writer is held = %s", d.Status)
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	h.waitStatus(ids[0], downloads.StatusCompleted)
+	h.waitPaused(downloads.PauseMegaQuota)
+	h.waitStatus(ids[1], downloads.StatusQueued)
+	var marked int
+	h.db.Read.QueryRow(`SELECT COUNT(*) FROM download_links WHERE downloaded_at IS NOT NULL`).Scan(&marked)
+	if marked != 1 {
+		t.Fatalf("downloaded links = %d, want 1", marked)
+	}
+}
+
+// The tests below run on synctest's clock: minutes of waiting pass at once.
+
+// An import may hold the writer for longer than any limit. What ended
+// meanwhile is recorded once it is free, and the queue stays paused and full
+// until then.
+func TestOutcomesOutlastLongImport(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		otherProcess bool
+	}{{"in the server", false}, {"in another process", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, withSlowSample())
+				h.setSetting(downloads.KeyConcurrency, "3")
+				h.addWork(workstest.Work{Code: "RJ01000001", Links: []workstest.Link{link(0, "a.zip", 10), link(1, "b.zip", 10)}})
+				h.addWork(workstest.Work{Code: "RJ01000002", Links: []workstest.Link{link(0, "quota.zip", 10)}})
+				h.addWork(workstest.Work{Code: "RJ01000003", Links: []workstest.Link{link(0, "next.zip", 10)}})
+				for _, n := range []string{"a.zip", "b.zip", "quota.zip"} {
+					h.fake.Block(url(n))
+				}
+				h.fake.SetResult(url("quota.zip"), downloads.GetResult{ExitCode: 17, Problem: downloads.ProblemQuota, Message: "Transfer quota exceeded"})
+				done, quota, next := h.createOne("RJ01000001"), h.createOne("RJ01000002"), h.createOne("RJ01000003")
+				h.start()
+				h.waitStarted(3)
+				held := h.holdWriter(c.otherProcess)
+				defer held.Rollback()
+
+				h.fake.Unblock(url("quota.zip"))
+				h.fake.Unblock(url("a.zip"))
+				time.Sleep(time.Minute)
+				h.fake.Unblock(url("b.zip"))
+				h.waitEnded()
+				ended := store.Timestamp(time.Now())
+				time.Sleep(10 * time.Minute)
+
+				for _, it := range h.get(done).Items {
+					if it.Status != downloads.StatusRunning || it.DoneBytes != it.SizeBytes {
+						t.Errorf("item while the writer is held = %+v", it)
+					}
+				}
+				if stored, _ := h.storedPause(); !h.paused(downloads.PauseMegaQuota) || stored == "1" {
+					t.Errorf("queue while the writer is held = %+v, stored pause %q", h.status(), stored)
+				}
+				if err := held.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+
+				// The finish time is when the last item ended, not when the
+				// writer was free.
+				if d := h.waitStatus(done, downloads.StatusCompleted); deref(d.FinishedAt) != ended || deref(d.Items[1].FinishedAt) != ended {
+					t.Fatalf("finished at %v, item %v, want %s", deref(d.FinishedAt), deref(d.Items[1].FinishedAt), ended)
+				}
+				h.waitPaused(downloads.PauseMegaQuota)
+				if d := h.waitStatus(quota, downloads.StatusQueued); deref(d.Items[0].ExitCode) != int64(17) {
+					t.Fatalf("quota item = %+v", d.Items[0])
+				}
+				time.Sleep(time.Minute)
+				if got := h.fake.Started(); len(got) != 3 {
+					t.Fatalf("started = %v, want each once and none after the pause", got)
+				}
+				h.fake.SetResult(url("quota.zip"), downloads.GetResult{})
+				if _, err := h.q.SetPaused(context.Background(), false); err != nil {
+					t.Fatal(err)
+				}
+				h.waitStatus(quota, downloads.StatusCompleted)
+				h.waitStatus(next, downloads.StatusCompleted)
+			})
+		})
+	}
+}
+
+// An outcome that cannot be written for another reason is tried again, and
+// logged now and then only.
+func TestOutcomeRetriedAfterError(t *testing.T) {
+	var logs bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(before)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, withSlowSample())
+		id := seedQueue(h, 1, false)[0]
+		repair := h.failOutcomes()
+		h.start()
+		h.waitStarted(1)
+		time.Sleep(time.Hour)
+		if d := h.get(id); d.Status != downloads.StatusRunning {
+			t.Fatalf("status = %s", d.Status)
+		}
+		repair()
+		time.Sleep(10 * time.Second)
+		if d := h.get(id); d.Status != downloads.StatusCompleted || d.Items[0].Attempts != 1 {
+			t.Fatalf("after the repair = %+v", d)
+		}
+	})
+	if n := strings.Count(logs.String(), "example failure"); n < 1 || n > 7 {
+		t.Fatalf("logged %d times in an hour:\n%s", n, logs.String())
+	}
+}
+
+// A download canceled and retried while an outcome waits keeps its new state,
+// and does not start again before the old run is through.
+func TestCancelAndRetryWhileOutcomeWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, withSlowSample())
+		ctx := context.Background()
+		id := seedQueue(h, 1, false)[0]
+		repair := h.failOutcomes()
+		h.start()
+		h.waitStarted(1)
+		time.Sleep(time.Second)
+		if d, err := h.q.Cancel(ctx, id); err != nil || d.Status != downloads.StatusCanceled {
+			t.Fatalf("cancel = %+v, %v", d, err)
+		}
+		if d, err := h.q.Retry(ctx, id); err != nil || d.Status != downloads.StatusQueued {
+			t.Fatalf("retry = %+v, %v", d, err)
+		}
+		repair()
+		time.Sleep(time.Second)
+		if d := h.get(id); d.Status != downloads.StatusQueued || len(h.fake.Started()) != 1 {
+			t.Fatalf("while the outcome waits: %s, started %v", d.Status, h.fake.Started())
+		}
+		time.Sleep(10 * time.Second)
+		if d := h.get(id); d.Status != downloads.StatusCompleted || d.Items[0].Attempts != 2 {
+			t.Fatalf("after the retry = %+v", d)
+		}
+	})
+}
+
+// A resume that comes while a quota pause waits to be stored wins over it.
+func TestResumeWhilePauseWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, withSlowSample())
+		id := seedQueue(h, 1, false)[0]
+		h.fake.SetResult(url("w1.zip"), downloads.GetResult{ExitCode: 17, Problem: downloads.ProblemQuota})
+		repair := h.failOutcomes()
+		h.start()
+		h.waitStarted(1)
+		time.Sleep(time.Second)
+		if !h.paused(downloads.PauseMegaQuota) {
+			t.Fatalf("queue = %+v", h.status())
+		}
+		h.fake.SetResult(url("w1.zip"), downloads.GetResult{})
+		if st, err := h.q.SetPaused(context.Background(), false); err != nil || st.Paused {
+			t.Fatalf("resume = %+v, %v", st, err)
+		}
+		repair()
+		time.Sleep(10 * time.Second)
+		if stored, _ := h.storedPause(); h.status().Paused || stored != "0" {
+			t.Fatalf("queue = %+v, stored pause %q", h.status(), stored)
+		}
+		if d := h.get(id); d.Status != downloads.StatusCompleted {
+			t.Fatalf("status = %s", d.Status)
+		}
+	})
+}
+
+// Signing out while an outcome waits records that outcome, then returns.
+func TestSignOutWhileOutcomeWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, withSlowSample())
+		ids := seedQueue(h, 2, true)
+		h.start()
+		h.waitStarted(2)
+		held := h.holdWriter(false)
+		defer held.Rollback()
+		h.fake.Unblock(url("w1.zip"))
+		time.AfterFunc(5*time.Minute, func() { held.Rollback() })
+		if err := h.q.StopForSignOut(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if a, b := h.get(ids[0]).Status, h.get(ids[1]).Status; a != downloads.StatusCompleted || b != downloads.StatusQueued {
+			t.Fatalf("after the sign-out: %s and %s", a, b)
+		}
+		h.waitPaused(downloads.PauseMegaSignedOut)
+	})
+}
+
+// shutdown stops the queue as the server does and returns how long it took.
+func (h *harness) shutdown() time.Duration {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := h.q.Shutdown(ctx); err != nil {
+		h.t.Fatalf("shutdown after %s: %v", time.Since(start), err)
+	}
+	return time.Since(start)
+}
+
+func TestShutdownWhileOutcomeWaits(t *testing.T) {
+	t.Run("the writer stays busy", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHarness(t, withSlowSample())
+			id := seedQueue(h, 1, true)[0]
+			h.start()
+			h.waitStarted(1)
+			held := h.holdWriter(true)
+			defer held.Rollback()
+			h.fake.Unblock(url("w1.zip"))
+			time.Sleep(time.Minute)
+			if d := h.shutdown(); d > 10*time.Second {
+				t.Fatalf("shutdown took %s", d)
+			}
+			if d := h.get(id); d.Status != downloads.StatusRunning {
+				t.Fatalf("status = %s", d.Status)
+			}
+			held.Rollback()
+
+			// The next start fetches the item again and finds the file.
+			h.q = downloads.New(downloads.Options{DB: h.db, MEGA: h.fake, Dir: h.dir,
+				DiskSpace: func(string) (int64, int64, error) { return 100 * gb, 200 * gb, nil }})
+			if err := h.q.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if d := h.get(id); d.Status != downloads.StatusQueued || d.Items[0].Status != downloads.StatusQueued {
+				t.Fatalf("recovered = %s / %s", d.Status, d.Items[0].Status)
+			}
+			h.start()
+			if d := h.waitStatus(id, downloads.StatusCompleted); deref(d.Items[0].Message) != "already present" {
+				t.Fatalf("item = %+v", d.Items[0])
+			}
+		})
+	})
+
+	t.Run("the import stops with the server", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHarness(t, withSlowSample())
+			id := seedQueue(h, 1, true)[0]
+			h.start()
+			h.waitStarted(1)
+			held := h.holdWriter(false)
+			defer held.Rollback()
+			h.fake.Unblock(url("w1.zip"))
+			time.Sleep(10 * time.Minute)
+			time.AfterFunc(2*time.Second, func() { held.Rollback() })
+			h.shutdown()
+			if d := h.get(id); d.Status != downloads.StatusCompleted {
+				t.Fatalf("status = %s", d.Status)
+			}
+		})
+	})
+}
+
+// An item that waits for the writer to start, or to fail because its link was
+// removed, stays queued and does not hold up the shutdown.
+func TestShutdownWhileStartWaits(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		t.Run("link removed "+strconv.FormatBool(removed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, withSlowSample())
+				id := seedQueue(h, 1, false)[0]
+				if removed {
+					h.exec(`UPDATE download_links SET is_deleted = 1, deleted_at = '2026-01-02T00:00:00Z'`)
+				}
+				held := h.holdWriter(false)
+				defer held.Rollback()
+				h.start()
+				time.Sleep(10 * time.Minute)
+				if d := h.shutdown(); d > time.Second {
+					t.Fatalf("shutdown took %s", d)
+				}
+				if d := h.get(id); d.Status != downloads.StatusQueued || len(h.fake.Started()) != 0 {
+					t.Fatalf("status = %s, started %v", d.Status, h.fake.Started())
+				}
+			})
+		})
 	}
 }
 

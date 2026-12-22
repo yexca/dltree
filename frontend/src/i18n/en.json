@@ -566,7 +566,7 @@
     "empty_source": "The file has no rows, so nothing was removed.",
     "large_removal": "The import would remove too many works.",
     "canceled": "The import was canceled.",
-    "interrupted": "The server stopped during the import.",
+    "interrupted": "The import stopped before it finished.",
     "downloads_unavailable": "Downloads are unavailable.",
     "insufficient_storage": "There is not enough free disk space."
   }

@@ -22,7 +22,8 @@ import (
 
 	"github.com/yexca/dltree/backend/migrations"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // registers the "sqlite" driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // DB is the opened database.
@@ -32,6 +33,8 @@ type DB struct {
 	Write *sql.DB
 	// Read is a query-only pool for every read.
 	Read *sql.DB
+
+	path string
 }
 
 const (
@@ -103,12 +106,74 @@ func Open(ctx context.Context, path string, readConns int) (*DB, error) {
 		read.Close()
 		return nil, fmt.Errorf("store: open reader: %w", err)
 	}
-	return &DB{Write: write, Read: read}, nil
+	return &DB{Write: write, Read: read, path: path}, nil
 }
 
 // Close closes both pools.
 func (db *DB) Close() error {
 	return errors.Join(db.Read.Close(), db.Write.Close())
+}
+
+// busyRetry is the wait between BeginWrite's attempts, after the busy timeout
+// each attempt already waited.
+const busyRetry = 100 * time.Millisecond
+
+// BeginWrite begins a write transaction, waiting for the writer until ctx
+// ends. A writer in this process holds the pool's one connection, so BeginTx
+// waits for it; one in another process (a CLI import) makes BeginTx give up
+// with SQLITE_BUSY after the busy timeout, and BeginWrite tries again.
+func (db *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
+	for {
+		tx, err := db.Write.BeginTx(ctx, nil)
+		if err == nil || !isBusy(err) {
+			return tx, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(busyRetry):
+		}
+	}
+}
+
+// TryLock takes the exclusive lock called name and returns the function that
+// releases it, or ok false when it is held, here or in another process. It
+// never waits.
+//
+// The lock is SQLite's own file lock, held by a transaction on an empty
+// database beside the real one (<database>-<name>). The operating system
+// drops it when the process that holds it ends, however it ends, so a lock
+// that is held always has a live holder. It works wherever the database
+// itself does.
+func (db *DB) TryLock(ctx context.Context, name string) (unlock func(), ok bool, err error) {
+	// The journal stays in memory: BEGIN EXCLUSIVE on an empty database
+	// starts one.
+	dsn, err := sqliteDSN(db.path+"-"+name, "_pragma=busy_timeout(0)&_pragma=journal_mode(MEMORY)")
+	if err != nil {
+		return nil, false, fmt.Errorf("store: resolve lock path: %w", err)
+	}
+	pool, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: open lock: %w", err)
+	}
+	conn, err := pool.Conn(ctx)
+	if err == nil {
+		if _, err = conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err == nil {
+			return func() { conn.Close(); pool.Close() }, true, nil
+		}
+		conn.Close()
+	}
+	pool.Close()
+	if isBusy(err) {
+		return nil, false, nil
+	}
+	return nil, false, fmt.Errorf("store: take lock: %w", err)
+}
+
+// isBusy reports whether err is SQLITE_BUSY or one of its extended codes.
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // Now returns the current time in the stored text form.

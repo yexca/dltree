@@ -163,6 +163,7 @@ func TestGetProblems(t *testing.T) {
 }
 
 func TestGetNotInstalled(t *testing.T) {
+	needCommands(t)
 	c := NewClient(Config{CommandDir: t.TempDir()})
 	res, err := c.Get(context.Background(), "https://mega.example/file/size-10#keykeykey", t.TempDir())
 	if err != nil || res.Problem != GetUnavailable || res.Message != "MEGAcmd is not installed." {

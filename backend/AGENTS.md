@@ -19,9 +19,10 @@ section a change needs; the table at the end lists them.
 ## Writes and Data
 
 - All writes go through `store.DB.Write` (one connection). An import holds it
-  for up to a minute: request paths never wait on a write they can skip, and
+  while it applies its rows, up to a minute on a slow disk: request paths never wait on a write they can skip, and
   best-effort writes (session refresh, token `last_used_at`) run with a short
-  timeout off the request path.
+  timeout off the request path. A background write that must not be lost begins
+  with `store.DB.BeginWrite`, which also waits for an import in another process.
 - A schema change is a new numbered file in `migrations/`; never edit one that
   has been merged.
 - Times are RFC 3339 UTC text (`store.Now`, `store.Timestamp`). Nullable
@@ -36,7 +37,10 @@ section a change needs; the table at the end lists them.
 - MEGAcmd tests run against recorded outputs in `internal/mega/testdata/` and
   the one fake MEGAcmd, `testdata/fake-megacmd/`, through `newFake`. A new
   case is a new scenario in that fake, not a second fake. Tests never call a
-  real MEGA account.
+  real MEGA account or an installed MEGAcmd: a test that starts the server
+  sets its MEGAcmd directory or `PATH`.
+- Every `mega-*` process starts from `Client.command` in `internal/mega`, which
+  refuses on [native Windows](../docs/design/deployment.md#native-windows).
 - Slow performance tests check `testing.Short()` and skip; they run under
   `make backend-test-full`.
 

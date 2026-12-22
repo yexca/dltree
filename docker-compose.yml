@@ -10,6 +10,7 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
+      DLTREE_ALLOWED_HOSTS: ${DLTREE_ALLOWED_HOSTS:-}
       DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
       DLTREE_SESSION_COOKIE_SECURE: ${DLTREE_SESSION_COOKIE_SECURE:-false}
       DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
@@ -18,7 +19,7 @@ services:
       # account without the password, so protect ./config like a credential.
       - ./config:/config
       - ./config/mega:/root/.megaCmd
-      # Uploads while they import.
+      # Uploads and temporary files while they import.
       - ./cache:/cache
       # Downloaded files, with .dltree-partial/ for files in transfer (it must
       # stay on the same file system, so a finished file moves by rename).
