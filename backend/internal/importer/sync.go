@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -43,7 +44,8 @@ type syncer struct {
 	stmts                               []*sql.Stmt
 }
 
-func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
+// apply writes the rows, and with full sync the removals, in one transaction.
+func (r *importRun) apply(ctx context.Context, rows *rowSpool) (Stats, error) {
 	tx, err := r.db.Write.BeginTx(ctx, nil)
 	if err != nil {
 		return Stats{}, fmt.Errorf("begin: %w", err)
@@ -63,41 +65,29 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 		return Stats{}, err
 	}
 
-	total := src.Total()
-	done := 0
+	total := rows.count
 	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Total: total})
-	for {
-		row, ok, err := src.Next()
-		if err != nil {
-			return Stats{}, err
-		}
-		if !ok {
-			break
-		}
+	done := 0
+	err = rows.each(func(row sourceRow) error {
 		if err := s.applyRow(row); err != nil {
-			return Stats{}, err
+			return err
 		}
 		done++
-		if done%progressEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return Stats{}, err
-			}
-			p := Progress{ImportID: r.id, Phase: PhaseApplying, Done: done}
-			if total > 0 { // an unknown total stays 0 until the rows run out
-				p.Total = max(total, done)
-			}
-			r.progress(p)
+		if done%progressEvery != 0 || done == total {
+			return nil
 		}
+		r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: done, Total: total})
+		return ctx.Err()
+	})
+	if err != nil {
+		return Stats{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Stats{}, err
 	}
-	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: done, Total: done})
+	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: total, Total: total})
 
 	if r.opts.FullSync {
-		if s.stats.TotalRows == 0 {
-			return Stats{}, &importFailure{Code: codeEmptySource, Message: "the source has no data rows"}
-		}
 		r.progress(Progress{ImportID: r.id, Phase: PhaseRemoving})
 		if err := s.removeUnlisted(activeBefore, r.threshold, r.opts.AllowLargeRemoval); err != nil {
 			return Stats{}, err
@@ -109,14 +99,21 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM works WHERE changed_revision = ?`, r.id).Scan(&st.IndexChanged); err != nil {
 		return Stats{}, fmt.Errorf("count index changes: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE imports SET status = 'completed', finished_at = ?, total_rows = ?,
 		       inserted_works = ?, updated_works = ?, unchanged_works = ?, restored_works = ?,
 		       removed_works = ?, link_sets_changed = ?, error_count = ?, index_changed = ?
-		WHERE id = ?`,
+		WHERE id = ? AND status = 'running'`,
 		store.Now(), st.TotalRows, st.Inserted, st.Updated, st.Unchanged, st.Restored,
-		st.Removed, st.LinkSetsChanged, st.Errors, st.IndexChanged, r.id); err != nil {
+		st.Removed, st.LinkSetsChanged, st.Errors, st.IndexChanged, r.id)
+	if err != nil {
 		return Stats{}, fmt.Errorf("finish import: %w", err)
+	}
+	// Never the case while importLock holds. If it did not (someone deleted
+	// its file), another import may have taken a higher revision, and clients
+	// past it would never see these changes.
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return Stats{}, fmt.Errorf("finish import: its row is no longer running (%d rows, %v)", n, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return Stats{}, fmt.Errorf("commit: %w", err)
@@ -214,7 +211,7 @@ func (s *syncer) load() error {
 		s.works[code] = w
 		byID[w.id] = w
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load works: %w", err)
 	}
 
@@ -233,7 +230,7 @@ func (s *syncer) load() error {
 			w.setHash = hash
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load link sets: %w", err)
 	}
 
@@ -250,7 +247,7 @@ func (s *syncer) load() error {
 		}
 		s.types[alias] = canonical
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load work types: %w", err)
 	}
 
@@ -268,7 +265,7 @@ func (s *syncer) load() error {
 		}
 		s.actors[name] = id
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fmt.Errorf("load voice actors: %w", err)
 	}
 	return nil

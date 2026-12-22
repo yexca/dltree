@@ -14,8 +14,8 @@ import (
 	"github.com/yexca/dltree/backend/internal/store"
 )
 
-// ErrImportRunning means another import row is still running; nothing was
-// recorded.
+// ErrImportRunning means another import is running, in this process or
+// another; nothing was recorded.
 var ErrImportRunning = errors.New("importer: another import is running")
 
 // ErrUnsupportedFile means the file is neither a workbook nor a legacy
@@ -50,6 +50,9 @@ type Options struct {
 	AllowLargeRemoval bool
 	// LargeRemovalThresholdPercent overrides the stored setting when above 0.
 	LargeRemovalThresholdPercent int
+	// TempDir is where the import makes its temporary directory, created when
+	// missing; empty means the system's.
+	TempDir string
 }
 
 // Phase names a step of a running import.
@@ -118,13 +121,16 @@ func Run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 // split rule and returns how many listed works changed. Those move to a new
 // revision, recorded as an import named "Voice actor cleanup". It writes
 // nothing when every work already agrees, so serve and import call it at
-// startup.
+// startup, and nothing while an import runs: a later start does it then.
 func ResplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 	return resplitVoiceActors(ctx, db)
 }
 
-// RecoverInterrupted marks every running import failed with error code
-// "interrupted" and returns how many it changed. serve calls it at startup.
-func RecoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
-	return recoverInterrupted(ctx, db)
+// RecoverInterrupted marks the imports whose process ended before they did
+// failed with error code "interrupted" and returns how many it changed. It
+// also deletes the files they left in tempDir (Options.TempDir). An import that
+// is still running, in any process, is left alone with its files. serve calls
+// it at startup and while it runs, import at startup.
+func RecoverInterrupted(ctx context.Context, db *store.DB, tempDir string) (int, error) {
+	return recoverInterrupted(ctx, db, tempDir)
 }

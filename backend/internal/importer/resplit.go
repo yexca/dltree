@@ -20,6 +20,7 @@ type staleActors struct {
 
 type querier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 // findStaleActors reads the works whose raw text holds a slash, the only
@@ -57,12 +58,24 @@ func findStaleActors(ctx context.Context, q querier) ([]staleActors, error) {
 	return stale, rows.Err()
 }
 
+// actorsToResplit is findStaleActors, or nothing while an import runs. That
+// import commits at the id it already has, so a re-split recorded meanwhile
+// would take a higher revision, and a client that synced to it would never
+// see what the import changed.
+func actorsToResplit(ctx context.Context, q querier) ([]staleActors, error) {
+	if running, err := countRunning(ctx, q); err != nil || running > 0 {
+		return nil, err
+	}
+	return findStaleActors(ctx, q)
+}
+
 func resplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 	fail := func(err error) (int, error) { return 0, fmt.Errorf("importer: resplit voice actors: %w", err) }
 
 	// Looking first on the read pool keeps the usual start from waiting on
-	// the writer.
-	stale, err := findStaleActors(ctx, db.Read)
+	// the writer. Only the look inside the transaction decides: no import can
+	// start until it ends.
+	stale, err := actorsToResplit(ctx, db.Read)
 	if err != nil {
 		return fail(err)
 	}
@@ -74,8 +87,11 @@ func resplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 		return fail(err)
 	}
 	defer tx.Rollback()
-	if stale, err = findStaleActors(ctx, tx); err != nil {
+	if stale, err = actorsToResplit(ctx, tx); err != nil {
 		return fail(err)
+	}
+	if len(stale) == 0 {
+		return 0, nil
 	}
 
 	listed := 0

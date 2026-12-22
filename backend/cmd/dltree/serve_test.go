@@ -12,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yexca/dltree/backend/internal/store"
+	"github.com/yexca/dltree/backend/internal/works"
 )
 
 func freeAddr(t *testing.T) string {
@@ -87,11 +90,22 @@ func TestServeStartsAndStops(t *testing.T) {
 	leftover := filepath.Join(dir, "cache", "uploads", "upload-123")
 	os.MkdirAll(filepath.Dir(leftover), 0o750)
 	os.WriteFile(leftover, []byte("PK\x03\x04"), 0o600)
+	leftoverDir := filepath.Join(dir, "cache", "dltree-import-123")
+	os.MkdirAll(leftoverDir, 0o700)
+	os.WriteFile(filepath.Join(leftoverDir, "excelize-1"), []byte("<worksheet>"), 0o600)
+	workbook := filepath.Join(dir, "cache", "example-workbook.xlsx") // for the CLI
+	os.WriteFile(workbook, []byte("PK\x03\x04"), 0o600)
 
 	base, stop, stdout := startServer(t)
 
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Fatal("leftover upload not deleted at startup")
+	}
+	if _, err := os.Stat(leftoverDir); !os.IsNotExist(err) {
+		t.Fatal("leftover import files not deleted at startup")
+	}
+	if _, err := os.Stat(workbook); err != nil {
+		t.Fatalf("startup deleted another file in the cache directory: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "config", "dltree.db")); err != nil {
 		t.Fatalf("database not created: %v", err)
@@ -121,6 +135,39 @@ func TestServeStartsAndStops(t *testing.T) {
 	if strings.Contains(stdout.String(), "example-password") {
 		t.Fatal("log leaks the admin password")
 	}
+}
+
+// A killed "dltree import" must not block imports until the server restarts.
+func TestSweepImportsEndsDeadImports(t *testing.T) {
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "dltree.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Write.Exec(`INSERT INTO imports(source_kind, source_name, trigger, full_sync, status, started_at)
+		VALUES ('xlsx', 'Example workbook.xlsx', 'cli', 1, 'running', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); sweepImports(ctx, db, t.TempDir(), time.Millisecond) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		running, err := works.ImportRunning(context.Background(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the dead import is still running")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
 }
 
 func TestServeRejectsArguments(t *testing.T) {

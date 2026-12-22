@@ -27,8 +27,11 @@ type Importer interface {
 }
 
 // DBImporter is the production Importer: importer.DetectKind and importer.Run
-// against DB.
-type DBImporter struct{ DB *store.DB }
+// against DB, with TempDir for the import's temporary files.
+type DBImporter struct {
+	DB      *store.DB
+	TempDir string
+}
 
 // DetectKind calls importer.DetectKind.
 func (d DBImporter) DetectKind(path string) (importer.SourceKind, error) {
@@ -37,6 +40,7 @@ func (d DBImporter) DetectKind(path string) (importer.SourceKind, error) {
 
 // Run calls importer.Run.
 func (d DBImporter) Run(ctx context.Context, path string, opts importer.Options, progress func(importer.Progress)) (importer.Result, error) {
+	opts.TempDir = d.TempDir
 	return importer.Run(ctx, d.DB, path, opts, progress)
 }
 

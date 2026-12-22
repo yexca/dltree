@@ -69,6 +69,11 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "dltree import: %v\n", err)
 		return 1
 	}
+	// A row left running by a killed import would hold back the re-split.
+	if _, err := importer.RecoverInterrupted(ctx, db, cfg.CacheDir); err != nil {
+		fmt.Fprintf(stderr, "dltree import: %v\n", err)
+		return 1
+	}
 	if _, err := importer.ResplitVoiceActors(ctx, db); err != nil {
 		fmt.Fprintf(stderr, "dltree import: %v\n", err)
 		return 1
@@ -79,6 +84,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		Trigger:           importer.TriggerCLI,
 		FullSync:          !*noFullSync,
 		AllowLargeRemoval: *allowLarge,
+		TempDir:           cfg.CacheDir,
 	}
 	res, err := importer.Run(ctx, db, file, opts, func(p importer.Progress) {
 		if p.Total > 0 {

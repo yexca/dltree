@@ -223,12 +223,13 @@ queue status `message`.
 
 ## While An Import Runs
 
-An import holds the database writer, for minutes when it is large or the disk
-is slow. Admin requests that write to the queue (request, cancel, retry, pause,
-resume) answer `409 import_running` instead of waiting. The scheduler's own
-writes wait for the writer as long as the import takes, whether it runs in the
-server or in another process (`dltree import`); `mega-get` runs outside any
-transaction. Until the writer is free:
+An import holds the database writer while it applies its rows: seconds for a
+large workbook, a minute or more on a slow disk. Admin requests that
+write to the queue (request, cancel, retry, pause, resume) answer
+`409 import_running` for as long as an import runs, instead of waiting. The
+scheduler's own writes wait for the writer as long as it takes, whether the
+import runs in the server or in another process (`dltree import`); `mega-get`
+runs outside any transaction. Until the writer is free:
 
 - An item that is about to start stays `queued`.
 - An item whose `mega-get` has ended stays `running` and still counts towards

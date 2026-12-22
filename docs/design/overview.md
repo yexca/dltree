@@ -123,7 +123,7 @@ Every setting is an environment variable. The defaults suit the container.
 | --- | --- | --- |
 | `DLTREE_HTTP_ADDR` | `0.0.0.0:7648` | Listen address. |
 | `DLTREE_CONFIG_DIR` | `/config` | Database and other durable state. |
-| `DLTREE_CACHE_DIR` | `/cache` | Uploads in progress; safe to delete while stopped. |
+| `DLTREE_CACHE_DIR` | `/cache` | Uploads and temporary files of a running import; safe to delete while stopped. |
 | `DLTREE_DOWNLOADS_DIR` | `/downloads` | Downloaded files, and `.dltree-partial/` for files in transfer. |
 | `DLTREE_DB_PATH` | `$DLTREE_CONFIG_DIR/dltree.db` | SQLite database. |
 | `DLTREE_STATIC_DIR` | `/app/static` | Built web assets. Empty disables the UI. |
@@ -191,6 +191,7 @@ and points the directories (downloads included) under `./.dev/`.
 | Download queue in SQLite, import jobs in memory | A download queue runs for hours and must outlive a restart; an import is one short job whose history is already in `imports`. |
 | One blocking `mega-get` per file, each into its own staging directory | DLTree owns order, concurrency, and cancellation; a per-item destination identifies its MEGAcmd transfer and keeps partial files out of the library. |
 | Downloads never touch `changed_revision` | The Work Index API answers what the workbook says, not what is on disk. |
-| In-memory jobs, durable `imports` rows | A job is only the live progress view; history and errors live in the database. A server restart marks a `running` import row `failed`. |
+| In-memory jobs, durable `imports` rows | A job is only the live progress view; history and errors live in the database. The row of an import whose process ended is marked `failed`. |
+| A file lock tells a live import from a dead one | The operating system drops it with the process, however that ends; a process id or a heartbeat can be wrong. See [Import Lock](data-model.md#import-lock). |
 | One process serves both APIs | One container, one port. Different auth on each prefix. |
 | Polling for job progress | A 1-second poll is enough for one import at a time and avoids SSE plumbing through proxies. |

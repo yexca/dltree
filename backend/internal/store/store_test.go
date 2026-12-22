@@ -86,3 +86,37 @@ func TestBeginWriteWaitsForAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTryLockHasOneHolder(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "dltree.db")
+	var dbs [2]*DB
+	for i := range dbs {
+		db, err := Open(ctx, path, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		dbs[i] = db
+	}
+	take := func(db *DB, name string, want bool) func() {
+		t.Helper()
+		unlock, ok, err := db.TryLock(context.Background(), name)
+		if err != nil || ok != want {
+			t.Fatalf("lock %s = %v, %v; want %v", name, ok, err, want)
+		}
+		return unlock
+	}
+
+	unlock, ok, err := dbs[0].TryLock(ctx, "a")
+	if err != nil || !ok {
+		t.Fatalf("free lock = %v, %v", ok, err)
+	}
+	cancel() // a canceled import still holds its lock while it rolls back
+	take(dbs[0], "a", false)
+	take(dbs[1], "a", false)
+	take(dbs[1], "b", true)()
+	unlock()
+	take(dbs[1], "a", true)()
+}
