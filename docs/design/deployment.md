@@ -48,8 +48,9 @@ only the runtime stage differs per target platform.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on every pull request and on every push to
-`main`. Its four jobs run in parallel on `ubuntu-24.04`:
+`.github/workflows/ci.yml` runs on every pull request, on every push to
+`main`, and as part of a [release](#releases). Its four jobs run in parallel on
+`ubuntu-24.04`:
 
 | Job | Runs | Cached |
 | --- | --- | --- |
@@ -70,6 +71,38 @@ only the runtime stage differs per target platform.
   the speed of a shared runner varies too much for a failure to mean something.
   Run `make backend-test-full` by hand when a change touches the importer or
   the work queries.
+
+## Releases
+
+`.github/workflows/release.yml` runs when a tag such as `v0.1.0` is pushed. To
+release:
+
+1. Set `VERSION` to the version without the `v`, and write the release notes in
+   `docs/history/<tag>.md`, for example `docs/history/v0.1.0.md`.
+2. Get that commit onto `main`.
+3. Tag it with `v` and the version, and push the tag.
+
+The jobs run in this order, and a failed one stops the rest:
+
+| Job | Does |
+| --- | --- |
+| Verify the tag | Refuses a tag that differs from `VERSION` or is not on `main`, missing release notes, and a missing `DOCKERHUB_TOKEN`. |
+| CI | Every job of [Continuous Integration](#continuous-integration), on the tagged commit. |
+| Image | For `linux/amd64` and `linux/arm64`, each on a runner of its own architecture: `make smoke`, then pushes the image by digest, without a tag. |
+| Tag the image | Joins both platforms under the version tags. |
+| Publish the GitHub release | Creates the release with the notes, or updates the one that exists. |
+
+- The image goes to Docker Hub (`yexca/dltree`) and to the GitHub Container
+  Registry (`ghcr.io/yexca/dltree`), tagged `X.Y.Z`, `X.Y`, and `latest`, with
+  provenance and an SBOM.
+- The pushed image is the one that passed the smoke test. A second build could
+  hold another MEGAcmd, because the Dockerfile installs the current one.
+- The repository secret `DOCKERHUB_TOKEN` is a Docker Hub access token of the
+  repository owner that may read and write. The container registry and the
+  release use the workflow's own token.
+- Only `vX.Y.Z` tags release; a tag such as `v0.2.0-rc.1` does nothing.
+- After a failure that a new attempt can fix, rerun the failed jobs. No tag of
+  the image moves before both platforms have passed.
 
 ## Sensitive-Data Check
 
@@ -243,6 +276,9 @@ services:
   Docker Desktop for Windows, because the files are meant for the host. Files
   are written as root.
 - `.env.example` lists the variables above with comments.
+- `DLTREE_IMAGE=yexca/dltree:latest` or `ghcr.io/yexca/dltree:latest` runs a
+  [released](#releases) image instead of a local build; `docker compose pull`
+  fetches it.
 
 ### Opening The Web UI By Name
 
