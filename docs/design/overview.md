@@ -121,7 +121,7 @@ Every setting is an environment variable. The defaults suit the container.
 | --- | --- | --- |
 | `DLTREE_HTTP_ADDR` | `0.0.0.0:7648` | Listen address. |
 | `DLTREE_CONFIG_DIR` | `/config` | Database and other durable state. |
-| `DLTREE_CACHE_DIR` | `/cache` | Uploads in progress; safe to delete while stopped. |
+| `DLTREE_CACHE_DIR` | `/cache` | Uploads and temporary files of a running import; safe to delete while stopped. |
 | `DLTREE_DOWNLOADS_DIR` | `/downloads` | Downloaded files, and `.dltree-partial/` for files in transfer. |
 | `DLTREE_DB_PATH` | `$DLTREE_CONFIG_DIR/dltree.db` | SQLite database. |
 | `DLTREE_STATIC_DIR` | `/app/static` | Built web assets. Empty disables the UI. |

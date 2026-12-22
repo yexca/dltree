@@ -76,8 +76,8 @@ func serve(ctx context.Context) error {
 	}
 	defer db.Close()
 
-	// 3. Imports whose process ended before they did.
-	if n, err := importer.RecoverInterrupted(ctx, db); err != nil {
+	// 3. Imports whose process ended before they did, and their files.
+	if n, err := importer.RecoverInterrupted(ctx, db, cfg.CacheDir); err != nil {
 		return fmt.Errorf("recover interrupted imports: %w", err)
 	} else if n > 0 {
 		slog.Warn("marked interrupted imports failed", "count", n)
@@ -115,7 +115,7 @@ func serve(ctx context.Context) error {
 
 	// 6. Listen before starting background download work so a bind failure
 	// returns cleanly without racing db.Close().
-	jobManager := jobs.NewManager(jobs.DBImporter{DB: db})
+	jobManager := jobs.NewManager(jobs.DBImporter{DB: db, TempDir: cfg.CacheDir})
 	workIndex := workindex.NewHandler(db, workindex.Options{EnvToken: cfg.IndexToken, ServerName: "DLTree"})
 	handler := httpapi.New(httpapi.Options{
 		DB:             db,
@@ -154,7 +154,7 @@ func serve(ctx context.Context) error {
 	sweepDone := make(chan struct{})
 	go func() {
 		defer close(sweepDone)
-		sweepImports(sweepCtx, db, importSweep)
+		sweepImports(sweepCtx, db, cfg.CacheDir, importSweep)
 	}()
 
 	waitBackground := func() {
@@ -207,10 +207,10 @@ func serve(ctx context.Context) error {
 	return nil
 }
 
-// sweepImports ends the rows of dead imports until ctx ends. It takes the
-// import lock only when a row is running, so it never stands in the way of an
+// sweepImports ends the rows of dead imports, and deletes their files in
+// tempDir, until ctx ends. It takes the import lock only when a row is running, so it never stands in the way of an
 // import that starts.
-func sweepImports(ctx context.Context, db *store.DB, every time.Duration) {
+func sweepImports(ctx context.Context, db *store.DB, tempDir string, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
@@ -222,7 +222,7 @@ func sweepImports(ctx context.Context, db *store.DB, every time.Duration) {
 		n := 0
 		running, err := works.ImportRunning(ctx, db)
 		if err == nil && running {
-			n, err = importer.RecoverInterrupted(ctx, db)
+			n, err = importer.RecoverInterrupted(ctx, db, tempDir)
 		}
 		switch {
 		case err != nil && ctx.Err() == nil:

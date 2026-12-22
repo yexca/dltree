@@ -6,7 +6,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -30,22 +29,19 @@ type workbookSource struct {
 	ctx      context.Context
 	file     *excelize.File
 	rows     *excelize.Rows
-	tmpDir   string
 	cols     map[string]int
 	date1904 bool
 	total    int
 	rowNum   int
 }
 
-func openWorkbook(ctx context.Context, filePath string) (*workbookSource, error) {
+// openWorkbook opens the workbook at filePath. Large parts of it are unzipped
+// into tmpDir, which the caller deletes after closing the source.
+func openWorkbook(ctx context.Context, filePath, tmpDir string) (*workbookSource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := checkZipLimits(filePath); err != nil {
-		return nil, unreadable("the file is not a readable workbook", err)
-	}
-	tmpDir, err := os.MkdirTemp("", "dltree-xlsx-*")
-	if err != nil {
 		return nil, unreadable("the file is not a readable workbook", err)
 	}
 	opts := rawOpts
@@ -55,10 +51,9 @@ func openWorkbook(ctx context.Context, filePath string) (*workbookSource, error)
 		if f != nil {
 			_ = f.Close()
 		}
-		_ = os.RemoveAll(tmpDir)
 		return nil, unreadable("the file is not a readable workbook", err)
 	}
-	ws := &workbookSource{ctx: ctx, file: f, tmpDir: tmpDir}
+	ws := &workbookSource{ctx: ctx, file: f}
 	ok := false
 	defer func() {
 		if !ok {
@@ -187,10 +182,6 @@ func (ws *workbookSource) Close() error {
 	if ws.file != nil {
 		errs = append(errs, ws.file.Close())
 		ws.file = nil
-	}
-	if ws.tmpDir != "" {
-		errs = append(errs, os.RemoveAll(ws.tmpDir))
-		ws.tmpDir = ""
 	}
 	return errors.Join(errs...)
 }

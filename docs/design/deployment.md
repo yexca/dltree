@@ -151,7 +151,8 @@ services:
 - `./config` holds the database and, under `mega/`, the MEGAcmd session, which
   gives access to the MEGA account without the password. Protect it like a
   credential.
-- `./cache` holds uploads while they import.
+- `./cache` holds uploads and the temporary files of a running import: up to
+  2 GiB of unzipped workbook. One DLTree uses it at a time.
 - On Docker Desktop for Windows, a bind mount from a Windows folder is far
   slower than a named volume: a 100,000-row import takes about 15 seconds on a
   named volume and over two minutes on the bind mount. There, use named volumes
@@ -187,8 +188,9 @@ services:
    `DLTREE_DOWNLOADS_DIR`; a failure only makes downloads
    [unavailable](downloads.md#unavailable).
 2. Open the database and apply pending migrations.
-3. Mark imports whose process ended `failed` with `interrupted`
-   ([Import Lock](data-model.md#import-lock)), read the
+3. Mark imports whose process ended `failed` with `interrupted` and delete the
+   temporary files they left, unless an import is running
+   ([Import Lock](data-model.md#import-lock)); read the
    [voice actor credits file](data-model.md#voice-actor-credits-file), then
    bring stored [voice actors](data-model.md#voice-actors) in line with the
    split rule.

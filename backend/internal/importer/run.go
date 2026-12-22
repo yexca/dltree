@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yexca/dltree/backend/internal/store"
@@ -102,7 +103,7 @@ func run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 		return Result{}, ErrImportRunning
 	}
 	defer unlock()
-	if _, err := endInterrupted(ctx, db); err != nil {
+	if _, err := endInterrupted(ctx, db, opts.TempDir); err != nil {
 		return Result{}, err
 	}
 	threshold, err := removalThreshold(ctx, db, opts)
@@ -123,7 +124,6 @@ func run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 		threshold: threshold,
 		progress:  progress,
 	}
-	progress(Progress{ImportID: id, Phase: PhaseReading})
 	return r.execute(ctx), nil
 }
 
@@ -195,6 +195,7 @@ type importRun struct {
 	opts      Options
 	threshold int
 	progress  func(Progress)
+	tempDir   string // this import's own, deleted when it ends
 }
 
 func (r *importRun) execute(ctx context.Context) (res Result) {
@@ -203,6 +204,11 @@ func (r *importRun) execute(ctx context.Context) (res Result) {
 			res = r.fail(ctx, fmt.Errorf("panic: %v", p))
 		}
 	}()
+	if err := r.makeTempDir(); err != nil {
+		return r.fail(ctx, err)
+	}
+	defer os.RemoveAll(r.tempDir)
+	r.progress(Progress{ImportID: r.id, Phase: PhaseReading})
 	src, err := r.open(ctx)
 	if err != nil {
 		return r.fail(ctx, err)
@@ -219,7 +225,48 @@ func (r *importRun) open(ctx context.Context) (source, error) {
 	if r.kind == KindLegacySQLite {
 		return openLegacy(ctx, r.path)
 	}
-	return openWorkbook(ctx, r.path)
+	return openWorkbook(ctx, r.path, r.tempDir)
+}
+
+// tempDirPrefix starts the name of every import's temporary directory.
+const tempDirPrefix = "dltree-import-"
+
+func (r *importRun) makeTempDir() error {
+	if r.opts.TempDir != "" {
+		if err := os.MkdirAll(r.opts.TempDir, 0o750); err != nil {
+			return fmt.Errorf("create temporary directory: %w", err)
+		}
+	}
+	dir, err := os.MkdirTemp(r.opts.TempDir, tempDirPrefix)
+	if err != nil {
+		return fmt.Errorf("create temporary directory: %w", err)
+	}
+	r.tempDir = dir
+	return nil
+}
+
+// removeTempDirs deletes the temporary directories dead imports left in
+// parent, best effort. The caller holds importLock, so no live import has one
+// there. The system's own temporary directory (an empty parent) is left
+// alone: imports into other databases use it too.
+func removeTempDirs(parent string) {
+	if parent == "" {
+		return
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("look for leftover import files", "err", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), tempDirPrefix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(parent, e.Name())); err != nil {
+			slog.Warn("delete leftover import files", "err", err)
+			continue
+		}
+		slog.Info("deleted leftover import files", "dir", e.Name())
+	}
 }
 
 // stampFinished sets finished_at again once the import has committed. The
@@ -258,7 +305,7 @@ func (r *importRun) fail(ctx context.Context, err error) Result {
 	return Result{ImportID: r.id, Status: "failed", ErrorCode: code, Message: msg}
 }
 
-func recoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
+func recoverInterrupted(ctx context.Context, db *store.DB, tempDir string) (int, error) {
 	unlock, ok, err := db.TryLock(ctx, importLock)
 	if err != nil {
 		return 0, fmt.Errorf("importer: %w", err)
@@ -267,12 +314,13 @@ func recoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
 		return 0, nil // the running import is alive
 	}
 	defer unlock()
-	return endInterrupted(ctx, db)
+	return endInterrupted(ctx, db, tempDir)
 }
 
-// endInterrupted marks every running import failed. The caller holds
-// importLock.
-func endInterrupted(ctx context.Context, db *store.DB) (int, error) {
+// endInterrupted deletes what dead imports left in tempDir and marks every
+// running import failed. The caller holds importLock.
+func endInterrupted(ctx context.Context, db *store.DB, tempDir string) (int, error) {
+	removeTempDirs(tempDir)
 	res, err := db.Write.ExecContext(ctx, `
 		UPDATE imports SET status = 'failed', error_code = ?, message = ?, finished_at = ?
 		WHERE status = 'running'`,

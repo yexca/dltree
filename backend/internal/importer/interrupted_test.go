@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,10 @@ func TestImportProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	opts := fullSync()
+	opts.TempDir = os.Getenv("DLTREE_TEST_IMPORT_TEMP")
 	stopped := false
-	_, err = Run(context.Background(), db, os.Getenv("DLTREE_TEST_IMPORT_FILE"), fullSync(), func(p Progress) {
+	_, err = Run(context.Background(), db, os.Getenv("DLTREE_TEST_IMPORT_FILE"), opts, func(p Progress) {
 		if !stopped && string(p.Phase) == os.Getenv("DLTREE_TEST_IMPORT_PHASE") && (p.Done > 0 || p.Phase == PhaseReading) {
 			stopped = true
 			os.Stdout.WriteString("stopped\n")
@@ -42,11 +45,11 @@ func TestImportProcess(t *testing.T) {
 
 // startImportProcess starts an import of file in another process and returns
 // once it is in phase. finish lets it complete; kill ends it at once.
-func startImportProcess(t *testing.T, dbPath, file string, phase Phase) (finish, kill func()) {
+func startImportProcess(t *testing.T, dbPath, tempDir, file string, phase Phase) (finish, kill func()) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestImportProcess$", "-test.v")
-	cmd.Env = append(os.Environ(), "DLTREE_TEST_IMPORT_DB="+dbPath, "DLTREE_TEST_IMPORT_FILE="+file,
-		"DLTREE_TEST_IMPORT_PHASE="+string(phase))
+	cmd.Env = append(os.Environ(), "DLTREE_TEST_IMPORT_DB="+dbPath, "DLTREE_TEST_IMPORT_TEMP="+tempDir,
+		"DLTREE_TEST_IMPORT_FILE="+file, "DLTREE_TEST_IMPORT_PHASE="+string(phase))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -100,14 +103,24 @@ func TestImportInAnotherProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer db.Close()
-				finish, kill := startImportProcess(t, path, file, phase)
+				opts := fullSync()
+				opts.TempDir = filepath.Join(t.TempDir(), "cache")
+				tempDirs := func() int {
+					t.Helper()
+					entries, err := os.ReadDir(opts.TempDir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return len(entries)
+				}
+				finish, kill := startImportProcess(t, path, opts.TempDir, file, phase)
 
-				// Alive: nothing marks it, and nothing waits for it.
+				// Alive: nothing marks it, takes its files, or waits for it.
 				start := time.Now()
-				if n, err := RecoverInterrupted(ctx, db); err != nil || n != 0 {
+				if n, err := RecoverInterrupted(ctx, db, opts.TempDir); err != nil || n != 0 {
 					t.Fatalf("recover during a live import = %d, %v", n, err)
 				}
-				if _, err := Run(ctx, db, file, fullSync(), nil); !errors.Is(err, ErrImportRunning) {
+				if _, err := Run(ctx, db, file, opts, nil); !errors.Is(err, ErrImportRunning) {
 					t.Fatalf("second import = %v, want ErrImportRunning", err)
 				}
 				if took := time.Since(start); took > 5*time.Second {
@@ -116,16 +129,22 @@ func TestImportInAnotherProcess(t *testing.T) {
 				if n := countRows(t, db, `SELECT COUNT(*) FROM imports WHERE status = 'running'`); n != 1 {
 					t.Fatalf("%d running rows, want 1", n)
 				}
+				if n := tempDirs(); n != 1 {
+					t.Fatalf("%d temporary directories during a live import, want 1", n)
+				}
 
 				if !killed {
 					finish()
 					assertImportRow(t, db, 1, "completed", "")
-					return
+				} else {
+					kill()
+					// The next import does not need the server to restart.
+					mustImport(t, db, file, opts)
+					assertImportRow(t, db, 1, "failed", "interrupted")
 				}
-				kill()
-				// The next import does not need the server to restart.
-				mustImport(t, db, file, fullSync())
-				assertImportRow(t, db, 1, "failed", "interrupted")
+				if n := tempDirs(); n != 0 {
+					t.Fatalf("%d temporary directories left", n)
+				}
 			})
 		}
 	}
@@ -138,7 +157,7 @@ func TestRecoverInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []int{1, 0} {
-		if n, err := RecoverInterrupted(context.Background(), db); err != nil || n != want {
+		if n, err := RecoverInterrupted(context.Background(), db, ""); err != nil || n != want {
 			t.Fatalf("recover = %d, %v; want %d", n, err, want)
 		}
 	}

@@ -50,6 +50,9 @@ type Options struct {
 	AllowLargeRemoval bool
 	// LargeRemovalThresholdPercent overrides the stored setting when above 0.
 	LargeRemovalThresholdPercent int
+	// TempDir is where the import makes its temporary directory, created when
+	// missing; empty means the system's.
+	TempDir string
 }
 
 // Phase names a step of a running import.
@@ -124,9 +127,10 @@ func ResplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 }
 
 // RecoverInterrupted marks the imports whose process ended before they did
-// failed with error code "interrupted" and returns how many it changed. An
-// import that is still running, in any process, is left alone. serve calls it
-// at startup and while it runs, import at startup.
-func RecoverInterrupted(ctx context.Context, db *store.DB) (int, error) {
-	return recoverInterrupted(ctx, db)
+// failed with error code "interrupted" and returns how many it changed. It
+// also deletes the files they left in tempDir (Options.TempDir). An import that
+// is still running, in any process, is left alone with its files. serve calls
+// it at startup and while it runs, import at startup.
+func RecoverInterrupted(ctx context.Context, db *store.DB, tempDir string) (int, error) {
+	return recoverInterrupted(ctx, db, tempDir)
 }

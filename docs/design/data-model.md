@@ -270,7 +270,10 @@ it takes a new revision by inserting a completed `imports` row (source name
    `running`. From here on, every outcome ends the row as `completed` or
    `failed`, and the lock is released after that.
    The first progress report (phase `reading`) carries the new import id.
-3. Open the source and check its headers or schema. Failure ends the import as
+3. Make a temporary directory, `dltree-import-*` in `DLTREE_CACHE_DIR`, for the
+   parts of a large workbook that are unzipped to disk (at most 2 GiB); it is
+   deleted when the import ends. Open the source and check its headers or
+   schema. Failure ends the import as
    `failed` with `unreadable_file` or `missing_columns`.
 4. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
    active works first (`active_before`). For each source row:
@@ -335,14 +338,15 @@ An import can run in the server or in a `dltree import` process, and either can
 be killed at any point, which leaves its row `running`. To tell a dead import
 from a live one, an import holds an exclusive lock from before its row exists
 until the row has its final status. Whoever gets the lock knows that every row
-still `running` is dead, and marks it `failed` with `interrupted`:
+still `running` is dead, marks it `failed` with `interrupted`, and deletes the
+temporary directories dead imports left in `DLTREE_CACHE_DIR`:
 
 - every import, before it inserts its own row;
 - `serve` and `dltree import` when they start;
 - `serve` every 15 seconds while a row is `running`, so the API stops answering
   `import_running` soon after an import is killed.
 
-While the lock is held they leave the rows alone.
+While the lock is held they leave the rows and the directories alone.
 
 The lock is SQLite's file lock, held by an open exclusive transaction on an
 empty database beside the real one, `<database>-import-lock`

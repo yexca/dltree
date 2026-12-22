@@ -34,6 +34,11 @@ func TestServeStartsAndStops(t *testing.T) {
 	os.MkdirAll(filepath.Join(cacheDir, "uploads"), 0o750)
 	leftover := filepath.Join(cacheDir, "uploads", "upload-123")
 	os.WriteFile(leftover, []byte("PK\x03\x04"), 0o600)
+	leftoverDir := filepath.Join(cacheDir, "dltree-import-123")
+	os.MkdirAll(leftoverDir, 0o700)
+	os.WriteFile(filepath.Join(leftoverDir, "excelize-1"), []byte("<worksheet>"), 0o600)
+	workbook := filepath.Join(cacheDir, "example-workbook.xlsx") // for the CLI
+	os.WriteFile(workbook, []byte("PK\x03\x04"), 0o600)
 
 	t.Setenv("DLTREE_HTTP_ADDR", addr)
 	t.Setenv("DLTREE_CONFIG_DIR", filepath.Join(dir, "config"))
@@ -66,6 +71,12 @@ func TestServeStartsAndStops(t *testing.T) {
 
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Fatal("leftover upload not deleted at startup")
+	}
+	if _, err := os.Stat(leftoverDir); !os.IsNotExist(err) {
+		t.Fatal("leftover import files not deleted at startup")
+	}
+	if _, err := os.Stat(workbook); err != nil {
+		t.Fatalf("startup deleted another file in the cache directory: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "config", "dltree.db")); err != nil {
 		t.Fatalf("database not created: %v", err)
@@ -121,7 +132,7 @@ func TestSweepImportsEndsDeadImports(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); sweepImports(ctx, db, time.Millisecond) }()
+	go func() { defer close(done); sweepImports(ctx, db, t.TempDir(), time.Millisecond) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		running, err := works.ImportRunning(context.Background(), db)
