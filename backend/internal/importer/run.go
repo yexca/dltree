@@ -140,11 +140,7 @@ func hashFile(path string) (int64, string, error) {
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-type queryer interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-func countRunning(ctx context.Context, q queryer) (int, error) {
+func countRunning(ctx context.Context, q querier) (int, error) {
 	var n int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM imports WHERE status = 'running'`).Scan(&n)
 	return n, err

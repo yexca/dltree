@@ -166,7 +166,9 @@ startup for every work whose raw text holds a slash, and rewrite those that
 differ. Listed works that change move to a new revision, recorded as a
 completed `imports` row with source name `Voice actor cleanup`; removed works
 are rewritten without moving. Joined names that no work uses any more are
-deleted. When every work agrees, nothing is written.
+deleted. When every work agrees, nothing is written. Nothing is written while
+an import runs either, for the reason given under
+[Index Revision](#index-revision); the next start does it.
 
 ### Voice Actor Credits File
 
@@ -340,6 +342,13 @@ transaction, a reader never sees a revision without its time. Right after the
 commit that time moves forward once, to the end of the commit. Import ids only
 grow (`AUTOINCREMENT`), so the revision never decreases and is never reused. An
 import that changes no index-visible field leaves the revision where it was.
+
+An import takes its id before it reads the file and commits its changes under
+that id later. Whatever else takes a revision (the
+[voice actor](#voice-actors) rewrite) therefore checks, inside its own write
+transaction, that no import is `running`. A higher revision committed in
+between would move a syncing client past the import's changes before they
+exist, and it would never see them.
 
 ## Legacy Import
 

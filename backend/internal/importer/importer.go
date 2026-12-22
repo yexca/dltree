@@ -118,7 +118,7 @@ func Run(ctx context.Context, db *store.DB, path string, opts Options, progress 
 // split rule and returns how many listed works changed. Those move to a new
 // revision, recorded as an import named "Voice actor cleanup". It writes
 // nothing when every work already agrees, so serve and import call it at
-// startup.
+// startup, and nothing while an import runs: a later start does it then.
 func ResplitVoiceActors(ctx context.Context, db *store.DB) (int, error) {
 	return resplitVoiceActors(ctx, db)
 }

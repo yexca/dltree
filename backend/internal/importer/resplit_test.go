@@ -166,6 +166,43 @@ func TestResplitRewritesJoinedNamesAtANewRevision(t *testing.T) {
 	}
 }
 
+// An import takes its revision before it reads the file. A re-split that took
+// a higher one meanwhile would hide the import's changes from a client that
+// had already synced to it.
+func TestResplitWaitsForARunningImport(t *testing.T) {
+	db := openTestDB(t)
+	joined, changed := work("RJ01000001"), work("RJ01000002")
+	joined.VoiceActors = "Name A/Name B"
+	mustImport(t, db, writeWorkbook(t, []testRow{joined, changed}), fullSync())
+	joinActors(t, db, "RJ01000001", "Name A/Name B") // stored before the slash rule
+
+	changed.Title = "Example title, changed"
+	var cursor int64 // where a client that syncs during the import gets to
+	res, err := Run(context.Background(), db, writeWorkbook(t, []testRow{joined, changed}), fullSync(), func(p Progress) {
+		if p.Phase != PhaseReading || cursor != 0 {
+			return
+		}
+		if n, err := ResplitVoiceActors(context.Background(), db); err != nil || n != 0 {
+			t.Errorf("resplit during an import = %d, %v; want 0", n, err)
+		}
+		cursor = revision(t, db)
+	})
+	if err != nil || res.Status != "completed" || res.Stats.IndexChanged != 1 {
+		t.Fatalf("run: %v %+v", err, res)
+	}
+	if got := getWork(t, db, "RJ01000002").ChangedRevision; got <= cursor {
+		t.Fatalf("the import's change is at revision %d; a client at %d never sees it", got, cursor)
+	}
+
+	// The next start catches up.
+	if n, err := ResplitVoiceActors(context.Background(), db); err != nil || n != 1 {
+		t.Fatalf("resplit after the import = %d, %v; want 1", n, err)
+	}
+	if got := getWork(t, db, "RJ01000001").ChangedRevision; got <= res.ImportID {
+		t.Fatalf("resplit revision %d, want above %d", got, res.ImportID)
+	}
+}
+
 func TestLoadVoiceActorCredits(t *testing.T) {
 	t.Cleanup(func() { setSlashCredits(nil) })
 	path := filepath.Join(t.TempDir(), "voice-actor-credits.txt")
