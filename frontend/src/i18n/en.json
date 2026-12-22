@@ -19,7 +19,6 @@
     "works": "Works",
     "imports": "Imports",
     "downloads": "Downloads",
-    "mega": "MEGA",
     "settings": "Settings"
   },
   "shell": {
@@ -58,11 +57,29 @@
   },
   "overview": {
     "title": "Overview",
-    "activeWorks": "Active works",
-    "removedWorks": "Removed works",
+    "attention": {
+      "title": "Needs attention",
+      "clear": "Nothing needs attention",
+      "unchecked": "Some checks failed",
+      "unavailable": "Downloads are unavailable.",
+      "paused": "Downloads are paused: {{reason}}.",
+      "importFailed": "The last import failed.",
+      "failedDownloads_one": "{{formatted}} download failed.",
+      "failedDownloads_other": "{{formatted}} downloads failed.",
+      "rowErrors_one": "The last import has {{formatted}} row error.",
+      "rowErrors_other": "The last import has {{formatted}} row errors.",
+      "openDownloads": "Open Downloads",
+      "viewImport": "View import",
+      "viewErrors": "View errors"
+    },
+    "works": "Works",
+    "removed": "{{formatted}} removed",
     "files": "Files",
-    "revision": "Index revision",
-    "updated": "Updated {{time}}",
+    "downloaded": "Downloaded",
+    "ofFiles_one": "of {{formatted}} file",
+    "ofFiles_other": "of {{formatted}} files",
+    "revision": "Revision {{revision}}",
+    "revisionUpdated": "Revision {{revision}}, updated {{time}}",
     "lastImport": "Last import",
     "details": "Details",
     "noImports": "No imports yet",
@@ -75,8 +92,7 @@
     "tokenRequired_one": "Token required ({{count}} token)",
     "tokenRequired_other": "Token required ({{count}} tokens)",
     "downloads": "Downloads",
-    "downloadsCounts": "{{running}} running · {{queued}} queued",
-    "downloadedFiles": "{{done}} of {{total}} files downloaded"
+    "downloadsCounts": "{{running}} running · {{queued}} queued"
   },
   "works": {
     "title": "Works",
@@ -140,6 +156,7 @@
       "importNumber": "Import #{{id}}",
       "changedRevision": "Changed revision",
       "removedAt": "Removed",
+      "details": "Details",
       "files": "Files",
       "noFiles": "No files",
       "unnamedFile": "Unnamed file",
@@ -169,14 +186,17 @@
     },
     "filesOf": "{{done}} / {{total}}",
     "filesComplete": "Every file downloaded",
-    "filesActive": "Downloading",
+    "filesActive": "In the download queue",
+    "filesPaused": "Downloads paused",
     "select": {
       "label": "Selection",
       "row": "Select {{code}}",
       "page": "Select this page",
       "count_one": "{{formatted}} selected",
       "count_other": "{{formatted}} selected",
-      "clear": "Clear",
+      "all": "Select all {{formatted}}",
+      "first": "Select the first {{formatted}}",
+      "clear": "Clear selection",
       "download": "Download",
       "cap": "At most {{count}} works can be selected."
     },
@@ -313,9 +333,22 @@
       "mega_unavailable": "MEGAcmd unavailable",
       "mega_signed_out": "MEGA signed out"
     },
+    "pausedNotice": "Paused: {{reason}}.",
+    "pauseHelp": {
+      "disk_space": "Free some space or lower the minimum free space, then resume.",
+      "mega_quota": "MEGA lifts the limit after some hours. Resume then.",
+      "mega_unavailable": "MEGAcmd did not answer. Check it, then resume.",
+      "mega_signed_out": "Sign in again, then resume."
+    },
+    "pauseAction": {
+      "disk_space": "Open Settings",
+      "mega_unavailable": "Check MEGA",
+      "mega_signed_out": "Sign in to MEGA"
+    },
     "status": {
       "queued": "Queued",
       "running": "Running",
+      "paused": "Paused",
       "completed": "Completed",
       "failed": "Failed",
       "canceled": "Canceled"
@@ -332,7 +365,6 @@
       "no_links": "No files to download"
     },
     "queue": {
-      "title": "Queue",
       "running": "Running",
       "ofConcurrency": "of {{count}}",
       "queued": "Queued",
@@ -347,10 +379,25 @@
       "empty": "Nothing in the queue",
       "expand": "Show files",
       "collapse": "Hide files",
+      "queued": "Queued",
+      "fileCount_one": "{{formatted}} file",
+      "fileCount_other": "{{formatted}} files",
       "progress": "Progress of {{code}}",
       "files": "{{done}} / {{total}} files",
       "bytes": "{{done}} of {{total}}"
     },
+    "failed": {
+      "title": "Failed",
+      "files": "{{failed}} of {{total}} failed",
+      "retry": "Retry",
+      "retryOne": "Retry {{code}}",
+      "retryAll": "Retry all",
+      "retried_one": "Queued {{count}} download again",
+      "retried_other": "Queued {{count}} downloads again"
+    },
+    "more_one": "Show {{formatted}} more",
+    "more_other": "Show {{formatted}} more",
+    "fewer": "Show fewer",
     "cancel": {
       "action": "Cancel",
       "title": "Cancel the download of {{code}}?",
@@ -362,6 +409,9 @@
     "history": {
       "title": "History",
       "empty": "No finished downloads",
+      "emptyResult": "No downloads with this result",
+      "result": "Result",
+      "allResults": "All results",
       "finished": "Finished",
       "code": "Code",
       "work": "Title",
@@ -408,7 +458,6 @@
   "mega": {
     "title": "MEGA",
     "refresh": "Check again",
-    "status": "Status",
     "checked": "Checked {{time}}",
     "megacmd": "MEGAcmd",
     "version": "Version {{version}}",

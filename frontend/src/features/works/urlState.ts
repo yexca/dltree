@@ -128,6 +128,11 @@ export function worksApiQuery(state: WorksState): WorkListQuery {
   return query;
 }
 
+/** The state's filters alone: two states with the same key match the same works. */
+export function worksFilterKey(state: WorksState): string {
+  return JSON.stringify([state.q.trim(), state.status, state.type, state.circle, state.voiceActor, state.download]);
+}
+
 export type PagerItem = number | "gap";
 
 /**

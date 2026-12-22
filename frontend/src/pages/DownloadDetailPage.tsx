@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { CancelDialog } from "@/features/downloads/CancelDialog";
 import { byteFraction, DownloadStatusBadge, useDownloadErrorText } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
+import { shownDownloadStatus } from "@/features/downloads/state";
 import { ProgressBar } from "@/features/imports/ProgressBar";
 import { api, ApiError, type Download } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -119,6 +120,8 @@ export function DownloadDetailPage({ id }: { id: number }) {
 function SummaryCard({ download }: { download: Download }) {
   const { t } = useTranslation();
   const lng = locale();
+  const queue = useQueue();
+  const status = shownDownloadStatus(download, queue.status);
   const counts = download.counts;
   const fraction = byteFraction(download.doneBytes, download.totalBytes);
   return (
@@ -127,13 +130,13 @@ function SummaryCard({ download }: { download: Download }) {
         <CardTitle className="min-w-0 truncate" title={download.workTitle ?? undefined}>
           {download.workTitle ?? t("common.untitled")}
         </CardTitle>
-        <DownloadStatusBadge status={download.status} />
+        <DownloadStatusBadge status={status} />
       </CardHeader>
       <CardContent className="space-y-4">
         {isActive(download) ? (
           <div className="space-y-1.5">
             <ProgressBar
-              fraction={download.status === "running" ? fraction : (fraction ?? 0)}
+              fraction={status === "running" ? fraction : (fraction ?? 0)}
               label={t("downloads.active.progress", { code: download.workCode })}
             />
             <div className="text-xs text-muted-foreground tabular">
@@ -162,11 +165,7 @@ function SummaryCard({ download }: { download: Download }) {
           <DetailItem label={t("downloadDetail.started")}>{formatDateTime(download.startedAt, lng)}</DetailItem>
           <DetailItem label={t("downloadDetail.finished")}>{formatDateTime(download.finishedAt, lng)}</DetailItem>
           <DetailItem label={t("downloadDetail.duration")}>
-            <span className="tabular">
-              {download.finishedAt
-                ? formatDuration(download.startedAt ?? download.createdAt, download.finishedAt)
-                : "—"}
-            </span>
+            <span className="tabular">{formatDuration(download.startedAt, download.finishedAt)}</span>
           </DetailItem>
           <DetailItem label={t("downloadDetail.size")}>
             <span className="tabular">{formatBytes(download.totalBytes, lng)}</span>
@@ -214,10 +213,10 @@ function ItemsCard({ download }: { download: Download }) {
         </CardTitle>
       </CardHeader>
       <div className="app-scrollbar overflow-x-auto">
-        <table className="w-full min-w-[58rem] table-fixed border-collapse text-sm">
+        <table className="w-full min-w-[51rem] table-fixed border-collapse text-sm">
           <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
             <tr>
-              <th scope="col" className="w-12 px-3 py-2 text-right font-medium">
+              <th scope="col" className="w-10 px-3 py-2 text-right font-medium">
                 {t("downloadDetail.items.position")}
               </th>
               <th scope="col" className="px-3 py-2 font-medium">
@@ -235,7 +234,7 @@ function ItemsCard({ download }: { download: Download }) {
               <th scope="col" className="w-32 px-3 py-2 font-medium">
                 {t("downloadDetail.items.error")}
               </th>
-              <th scope="col" className="w-56 px-3 py-2 font-medium">
+              <th scope="col" className="w-48 px-3 py-2 font-medium">
                 {t("downloadDetail.items.message")}
               </th>
             </tr>

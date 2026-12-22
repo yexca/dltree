@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useActiveJob } from "@/app/jobs";
 import { Link } from "@/app/router";
 import { BaseUrlRow } from "@/components/base-url";
 import { EmptyState, ErrorCard } from "@/components/feedback";
@@ -11,17 +12,50 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QueueStateBadge } from "@/features/downloads/labels";
+import { useQueue } from "@/features/downloads/queue";
+import { queueActivityKey } from "@/features/downloads/state";
 import { ImportStatusBadge, resultCounts, useImportLabels } from "@/features/imports/labels";
-import { MegaStatusBadge } from "@/features/mega";
-import { api, type ImportSummary, type Overview } from "@/lib/api";
+import { MegaStatusBadge } from "@/features/mega/labels";
+import { attentionItems } from "@/features/overview/attention";
+import { AttentionCard } from "@/features/overview/AttentionCard";
+import { api, type ImportSummary, type MegaStatus, type Overview, type QueueStatus } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { formatBytes, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
-import { useNow, useQuery } from "@/lib/hooks";
+import { useNow, useOnChange, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 export function OverviewPage() {
   const { t } = useTranslation();
   const overview = useQuery("overview", (signal) => api.overview(signal));
+  const mega = useQuery("mega-status", (signal) => api.megaStatus(false, signal));
+  // Only the count: the Downloads page lists them.
+  const failed = useQuery("overview:unresolved", (signal) =>
+    api.downloads({ view: "unresolved", page: 1, pageSize: 1 }, signal),
+  );
+  const queue = useQueue();
+  const { active } = useActiveJob();
   const data = overview.data;
+  // The shell already polls the import job and the queue: reload the counts
+  // when either moves, instead of polling them too.
+  const reload = () => {
+    overview.reload();
+    failed.reload();
+  };
+  useOnChange(active?.id ?? "", reload);
+  useOnChange(queueActivityKey(queue.status), reload);
+
+  const items = attentionItems({
+    queue: queue.status,
+    mega: mega.data,
+    lastImport: data?.lastImport,
+    failedDownloads: failed.data?.total,
+  });
+  const unanswered = [
+    { missing: !queue.status, error: queue.error, retry: queue.refresh },
+    { missing: !mega.data, error: mega.error, retry: mega.reload },
+    { missing: !failed.data, error: failed.error, retry: failed.reload },
+  ].filter((source) => source.missing);
+  const broken = unanswered.filter((source) => source.error);
   return (
     <PageColumn>
       <PageHeader title={t("overview.title")} />
@@ -29,12 +63,17 @@ export function OverviewPage() {
         <ErrorCard error={overview.error} onRetry={overview.reload} />
       ) : (
         <div className="space-y-5">
+          <AttentionCard
+            items={items}
+            pending={!data || unanswered.length > 0}
+            onRetry={broken.length ? () => broken.forEach((source) => source.retry()) : null}
+          />
           <StatTiles data={data} />
-          {data ? <LastImportCard summary={data.lastImport} /> : <Skeleton className="h-28 w-full rounded-lg" />}
           <div className="grid gap-5 md:grid-cols-2">
-            <DownloadsCard data={data} />
-            <MegaCard />
-            <WorkIndexCard data={data} className="md:col-span-2" />
+            <DownloadsCard status={queue.status ?? data?.downloads} />
+            <LastImportCard data={data} />
+            <MegaCard status={mega.data} failed={Boolean(mega.error)} />
+            <WorkIndexCard data={data} />
           </div>
         </div>
       )}
@@ -42,9 +81,19 @@ export function OverviewPage() {
   );
 }
 
-function Tile({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+function Tile({
+  label,
+  value,
+  detail,
+  className,
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: ReactNode;
+  className?: string;
+}) {
   return (
-    <Card className="min-w-0 px-4 py-3">
+    <Card className={cn("min-w-0 px-4 py-3", className)}>
       <div className="truncate text-xs font-medium text-muted-foreground">{label}</div>
       <div className="mt-1 truncate text-2xl font-semibold tabular">{value}</div>
       <div className="mt-0.5 h-4 truncate text-xs text-muted-foreground tabular">{detail}</div>
@@ -54,36 +103,39 @@ function Tile({ label, value, detail }: { label: string; value: ReactNode; detai
 
 function StatTiles({ data }: { data: Overview | undefined }) {
   const { t } = useTranslation();
-  const now = useNow();
   const lng = locale();
+  const grid = "grid grid-cols-2 gap-3 sm:grid-cols-3";
+  // Two tiles fit side by side on a phone; the third takes the next row.
+  const last = "col-span-2 sm:col-span-1";
   if (!data) {
     return (
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {Array.from({ length: 4 }, (_, index) => (
-          <Skeleton key={index} className="h-[5.5rem] rounded-lg" />
-        ))}
+      <div className={grid}>
+        <Skeleton className="h-[5.5rem] rounded-lg" />
+        <Skeleton className="h-[5.5rem] rounded-lg" />
+        <Skeleton className={cn("h-[5.5rem] rounded-lg", last)} />
       </div>
     );
   }
+  const downloadable = data.links.active - data.links.par2;
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Tile label={t("overview.activeWorks")} value={formatNumber(data.works.active, lng)} />
-      <Tile label={t("overview.removedWorks")} value={formatNumber(data.works.removed, lng)} />
+    <div className={grid}>
+      <Tile
+        label={t("overview.works")}
+        value={formatNumber(data.works.active, lng)}
+        detail={
+          data.works.removed > 0 ? t("overview.removed", { formatted: formatNumber(data.works.removed, lng) }) : null
+        }
+      />
       <Tile
         label={t("overview.files")}
         value={formatNumber(data.links.active, lng)}
         detail={formatBytes(data.links.activeBytes, lng)}
       />
       <Tile
-        label={t("overview.revision")}
-        value={formatNumber(data.index.revision, lng)}
-        detail={
-          data.index.updatedAt ? (
-            <span title={formatDateTime(data.index.updatedAt, lng)}>
-              {t("overview.updated", { time: formatRelative(data.index.updatedAt, now, lng) })}
-            </span>
-          ) : null
-        }
+        label={t("overview.downloaded")}
+        value={formatNumber(data.links.downloaded, lng)}
+        detail={t("overview.ofFiles", { count: downloadable, formatted: formatNumber(downloadable, lng) })}
+        className={last}
       />
     </div>
   );
@@ -98,17 +150,18 @@ function CardLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-function LastImportCard({ summary }: { summary: ImportSummary | null }) {
+function LastImportCard({ data }: { data: Overview | undefined }) {
   const { t } = useTranslation();
-  const labels = useImportLabels();
-  const now = useNow();
-  const lng = locale();
-  if (!summary) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("overview.lastImport")}</CardTitle>
-        </CardHeader>
+  const summary = data?.lastImport;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("overview.lastImport")}</CardTitle>
+        {summary ? <CardLink href={`/imports/${summary.id}`}>{t("overview.details")}</CardLink> : null}
+      </CardHeader>
+      {summary ? (
+        <LastImport summary={summary} />
+      ) : data ? (
         <EmptyState
           action={
             <Link href="/imports" className={buttonVariants()}>
@@ -118,47 +171,50 @@ function LastImportCard({ summary }: { summary: ImportSummary | null }) {
         >
           {t("overview.noImports")}
         </EmptyState>
-      </Card>
-    );
-  }
-  const counts = resultCounts.filter((key) => summary.stats[key] > 0);
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("overview.lastImport")}</CardTitle>
-        <CardLink href={`/imports/${summary.id}`}>{t("overview.details")}</CardLink>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="min-w-0 truncate font-mono text-sm" title={summary.sourceName}>
-            {summary.sourceName}
-          </span>
-          <ImportStatusBadge status={summary.status} />
-          <span className="text-xs text-muted-foreground" title={formatDateTime(summary.startedAt, lng)}>
-            {formatRelative(summary.startedAt, now, lng)}
-          </span>
-        </div>
-        {summary.status === "completed" ? (
-          counts.length ? (
-            <div className="flex flex-wrap gap-1.5">
-              {counts.map((key) => (
-                <Badge key={key} variant={key === "errors" ? "warning" : "secondary"} className="tabular">
-                  {labels.stat(key)} {formatNumber(summary.stats[key], lng)}
-                </Badge>
-              ))}
-            </div>
-          ) : (
-            <div className="text-sm text-muted-foreground">{t("imports.upload.noChanges")}</div>
-          )
-        ) : summary.message ? (
-          <div className="text-sm text-muted-foreground">{summary.message}</div>
-        ) : null}
-      </CardContent>
+      ) : (
+        <CardContent className="space-y-2">
+          <Skeleton className="h-5 w-56 max-w-full" />
+          <Skeleton className="h-6 w-40" />
+        </CardContent>
+      )}
     </Card>
   );
 }
 
-function DownloadsCard({ data }: { data: Overview | undefined }) {
+function LastImport({ summary }: { summary: ImportSummary }) {
+  const { t } = useTranslation();
+  const labels = useImportLabels();
+  const now = useNow();
+  const lng = locale();
+  const counts = resultCounts.filter((key) => summary.stats[key] > 0);
+  return (
+    <CardContent className="space-y-2">
+      <div className="truncate font-mono text-sm" title={summary.sourceName}>
+        {summary.sourceName}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <ImportStatusBadge status={summary.status} />
+        <span className="text-xs text-muted-foreground" title={formatDateTime(summary.startedAt, lng)}>
+          {formatRelative(summary.startedAt, now, lng)}
+        </span>
+      </div>
+      {summary.status !== "completed" ? null : counts.length ? (
+        <div className="flex flex-wrap gap-1.5">
+          {counts.map((key) => (
+            <Badge key={key} variant={key === "errors" ? "warning" : "secondary"} className="tabular">
+              {labels.stat(key)} {formatNumber(summary.stats[key], lng)}
+            </Badge>
+          ))}
+        </div>
+      ) : (
+        <div className="text-sm text-muted-foreground">{t("imports.upload.noChanges")}</div>
+      )}
+    </CardContent>
+  );
+}
+
+/** The queue status is live; the overview's own copy covers its first answer. */
+function DownloadsCard({ status }: { status: QueueStatus | Overview["downloads"] | undefined }) {
   const { t } = useTranslation();
   const lng = locale();
   return (
@@ -168,21 +224,13 @@ function DownloadsCard({ data }: { data: Overview | undefined }) {
         <CardLink href="/downloads">{t("overview.manage")}</CardLink>
       </CardHeader>
       <CardContent className="space-y-2">
-        {data ? (
+        {status ? (
           <>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <QueueStateBadge status={data.downloads} />
-              <span className="text-sm text-muted-foreground tabular">
-                {t("overview.downloadsCounts", {
-                  running: formatNumber(data.downloads.running, lng),
-                  queued: formatNumber(data.downloads.queued, lng),
-                })}
-              </span>
-            </div>
-            <div className="text-sm tabular">
-              {t("overview.downloadedFiles", {
-                done: formatNumber(data.links.downloaded, lng),
-                total: formatNumber(data.links.active - data.links.par2, lng),
+            <QueueStateBadge status={status} />
+            <div className="text-sm text-muted-foreground tabular">
+              {t("overview.downloadsCounts", {
+                running: formatNumber(status.running, lng),
+                queued: formatNumber(status.queued, lng),
               })}
             </div>
           </>
@@ -197,19 +245,18 @@ function DownloadsCard({ data }: { data: Overview | undefined }) {
   );
 }
 
-function MegaCard() {
+function MegaCard({ status, failed }: { status: MegaStatus | undefined; failed: boolean }) {
   const { t } = useTranslation();
-  const status = useQuery("mega-status", (signal) => api.megaStatus(false, signal));
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("overview.mega")}</CardTitle>
-        <CardLink href="/mega">{t("overview.manage")}</CardLink>
+        <CardLink href="/settings">{t("overview.manage")}</CardLink>
       </CardHeader>
       <CardContent>
-        {status.data ? (
-          <MegaStatusBadge status={status.data} />
-        ) : status.error ? (
+        {status ? (
+          <MegaStatusBadge status={status} />
+        ) : failed ? (
           <Badge variant="warning">{t("overview.megaUnknown")}</Badge>
         ) : (
           <Skeleton className="h-6 w-40" />
@@ -219,25 +266,39 @@ function MegaCard() {
   );
 }
 
-function WorkIndexCard({ data, className }: { data: Overview | undefined; className?: string }) {
+function WorkIndexCard({ data }: { data: Overview | undefined }) {
   const { t } = useTranslation();
-  const access = data?.workIndex;
+  const now = useNow();
+  const lng = locale();
   return (
-    <Card className={className}>
+    <Card>
       <CardHeader>
         <CardTitle>{t("overview.workIndex")}</CardTitle>
         <CardLink href="/settings">{t("overview.manage")}</CardLink>
       </CardHeader>
       <CardContent className="space-y-3">
         <BaseUrlRow />
-        {access ? (
-          access.tokenRequired ? (
-            <Badge variant="secondary">
-              {t("overview.tokenRequired", { count: access.tokenCount + (access.envToken ? 1 : 0) })}
-            </Badge>
-          ) : (
-            <Badge variant="warning">{t("overview.open")}</Badge>
-          )
+        {data ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {data.workIndex.tokenRequired ? (
+              <Badge variant="secondary">
+                {t("overview.tokenRequired", { count: data.workIndex.tokenCount + (data.workIndex.envToken ? 1 : 0) })}
+              </Badge>
+            ) : (
+              <Badge variant="warning">{t("overview.open")}</Badge>
+            )}
+            <span
+              className="text-xs text-muted-foreground tabular"
+              title={data.index.updatedAt ? formatDateTime(data.index.updatedAt, lng) : undefined}
+            >
+              {data.index.updatedAt
+                ? t("overview.revisionUpdated", {
+                    revision: formatNumber(data.index.revision, lng),
+                    time: formatRelative(data.index.updatedAt, now, lng),
+                  })
+                : t("overview.revision", { revision: formatNumber(data.index.revision, lng) })}
+            </span>
+          </div>
         ) : (
           <Skeleton className="h-6 w-40" />
         )}

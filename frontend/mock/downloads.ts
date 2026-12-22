@@ -219,6 +219,11 @@ export function summary(download: MockDownload): DownloadSummary {
     folder: download.folder,
     status: download.status,
     counts,
+    errorCodes: [
+      ...new Set(
+        download.items.flatMap((item) => (item.status === "failed" && item.errorCode ? [item.errorCode] : [])),
+      ),
+    ],
     totalBytes: download.items.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0),
     doneBytes: download.items.reduce(
       (sum, item) => sum + (item.status === "completed" || item.status === "running" ? item.doneBytes : 0),
@@ -518,6 +523,8 @@ export function retryDownload(state: MockState, id: number) {
       outcome: "ok",
     });
   }
+  // A finished download starts a new run; one that is still active goes on.
+  if (download.finishedAt) download.startedAt = null;
   recompute(download, Date.now());
   return download;
 }
@@ -546,7 +553,18 @@ export function pauseForSignOut(state: MockState) {
   }
 }
 
-export function listDownloads(state: MockState, view: string, work: string | null) {
+/** Whether a failed item's link is still listed, not downloaded, and not covered by a newer or active item. */
+function unresolved(state: MockState, item: MockItem) {
+  if (item.status !== "failed") return false;
+  const link = state.works.flatMap((work) => work.links).find((entry) => entry.id === item.linkId);
+  if (!link || link.downloadedAt) return false;
+  return !allItems(state.queue).some(
+    (other) =>
+      other.linkId === item.linkId && (other.id > item.id || other.status === "queued" || other.status === "running"),
+  );
+}
+
+export function listDownloads(state: MockState, view: string, work: string | null, status: string | null = null) {
   let downloads = state.queue.downloads;
   if (work) {
     const match = findWork(state, work);
@@ -554,7 +572,11 @@ export function listDownloads(state: MockState, view: string, work: string | nul
   }
   if (view === "active") return downloads.filter((download) => !terminal(download.status));
   return downloads
-    .filter((download) => terminal(download.status))
+    .filter((download) =>
+      view === "unresolved"
+        ? download.status === "failed" && download.items.some((item) => unresolved(state, item))
+        : terminal(download.status) && (!status || download.status === status),
+    )
     .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? "") || b.id - a.id);
 }
 

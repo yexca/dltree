@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { WorkLink, WorkListItem } from "@/lib/api";
 
 import {
+  addWorks,
   countedFiles,
   defaultFileSelection,
   emptySelection,
   keepSelectableFiles,
+  matchingPages,
   pageSelection,
   refreshRows,
   removeCodes,
@@ -39,6 +41,29 @@ function work(index: number, extra: Partial<WorkListItem> = {}): WorkListItem {
 }
 
 const page = (from: number, count: number) => Array.from({ length: count }, (_, index) => work(from + index));
+
+describe("addWorks", () => {
+  it("adds rows to what is selected already, up to the limit", () => {
+    const some = addWorks(emptySelection, page(1, 100));
+    expect(some).toMatchObject({ capped: false });
+    const all = addWorks(some.selection, page(51, 450));
+    expect(all.selection.size).toBe(500);
+    expect(all.capped).toBe(false);
+    const more = addWorks(some.selection, page(51, 451));
+    expect(more.selection.size).toBe(500);
+    expect(more.capped).toBe(true);
+  });
+});
+
+describe("matchingPages", () => {
+  it("covers every match, but no more than the selection holds", () => {
+    expect(matchingPages(0)).toEqual([]);
+    expect(matchingPages(200)).toEqual([1]);
+    expect(matchingPages(201)).toEqual([1, 2]);
+    expect(matchingPages(500)).toEqual([1, 2, 3]);
+    expect(matchingPages(20_000)).toEqual([1, 2, 3]);
+  });
+});
 
 describe("toggleWork", () => {
   it("adds and removes one work", () => {

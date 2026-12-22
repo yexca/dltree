@@ -1,10 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DetailRow } from "@/components/details";
 import { ErrorCard, Notice } from "@/components/feedback";
-import { PageColumn, PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -15,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { useQueue } from "@/features/downloads/queue";
-import { MegaStatusBadge, missingCommands } from "@/features/mega";
+import { MegaStatusBadge, missingCommands } from "@/features/mega/labels";
 import { ProgressBar } from "@/features/imports/ProgressBar";
 import { api, ApiError, type MegaStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -24,8 +23,12 @@ import { formatBytes, formatDateTime, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
-export function MegaPage() {
+/** The MEGAcmd account: its status, sign-in, and sign-out. */
+export function MegaCard() {
   const { t } = useTranslation();
+  const errorText = useErrorText();
+  const now = useNow();
+  const lng = locale();
   const [status, setStatus] = useState<MegaStatus | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
@@ -62,103 +65,106 @@ export function MegaPage() {
   };
 
   return (
-    <PageColumn>
-      <PageHeader
-        title={t("mega.title")}
-        actions={
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("mega.title")}</CardTitle>
+        <div className="-my-1.5 flex min-w-0 items-center gap-1.5">
+          {status ? (
+            <span className="truncate text-xs text-muted-foreground" title={formatDateTime(status.checkedAt, lng)}>
+              {t("mega.checked", { time: formatRelative(status.checkedAt, now, lng) })}
+            </span>
+          ) : null}
           <IconButton title={t("mega.refresh")} disabled={loading} onClick={() => void load(true)}>
             <RefreshCw className={cn("h-4 w-4", loading && status && "animate-spin")} />
           </IconButton>
-        }
-      />
-      {error && !status ? (
-        <ErrorCard error={error} onRetry={() => void load(true)} />
-      ) : status ? (
-        <div className="space-y-5">
-          {error ? <ErrorCard error={error} onRetry={() => void load(true)} /> : null}
-          <StatusCard
-            status={status}
-            accountAction={status.installed && status.loggedIn ? <SignOutButton onSignedOut={replaceStatus} /> : null}
-          />
-          {status.installed && !status.loggedIn ? <SignInCard onSignedIn={replaceStatus} /> : null}
         </div>
-      ) : (
-        <Card className="space-y-3 p-4">
-          <Skeleton className="h-5 w-1/3" />
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="h-2 w-full" />
-        </Card>
-      )}
-    </PageColumn>
-  );
-}
-
-function StatusCard({ status, accountAction }: { status: MegaStatus; accountAction: ReactNode }) {
-  const { t } = useTranslation();
-  const now = useNow();
-  const lng = locale();
-  const missing = missingCommands(status);
-  const storage = status.storage;
-  const used = storage && storage.totalBytes > 0 ? storage.usedBytes / storage.totalBytes : null;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("mega.status")}</CardTitle>
-        <span className="text-xs text-muted-foreground" title={formatDateTime(status.checkedAt, lng)}>
-          {t("mega.checked", { time: formatRelative(status.checkedAt, now, lng) })}
-        </span>
       </CardHeader>
       <CardContent>
-        {status.message ? (
-          <Notice tone="warning" className="mb-2">
-            {status.message}
-          </Notice>
-        ) : null}
-        <dl className="divide-y">
-          <DetailRow layout="responsive" label={t("mega.megacmd")}>
-            {status.installed ? (
-              <span className="tabular">
-                {status.version ? t("mega.version", { version: status.version }) : t("mega.installed")}
-              </span>
-            ) : (
-              <div className="space-y-1">
-                <MegaStatusBadge status={status} />
-                {missing.length ? (
-                  <div className="text-xs text-muted-foreground">
-                    {t("mega.missing")} <span className="font-mono">{missing.join(", ")}</span>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </DetailRow>
-          {status.installed ? (
-            <DetailRow layout="responsive" label={t("mega.account")}>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                <MegaStatusBadge status={status} />
-                {accountAction}
-              </div>
-            </DetailRow>
-          ) : null}
-          {storage ? (
-            <DetailRow layout="responsive" label={t("mega.storage")}>
-              <div className="space-y-1.5">
-                <ProgressBar fraction={used} label={t("mega.storage")} className="max-w-sm" />
-                <div className="text-xs text-muted-foreground tabular">
-                  {t("mega.storageUsed", {
-                    used: formatBytes(storage.usedBytes, lng),
-                    total: formatBytes(storage.totalBytes, lng),
-                  })}
-                </div>
-              </div>
-            </DetailRow>
-          ) : null}
-        </dl>
+        {status ? (
+          <>
+            {error || status.message ? (
+              <Notice tone={error ? "error" : "warning"} className="mb-2">
+                {error ? errorText(error) : status.message}
+              </Notice>
+            ) : null}
+            <StatusRows status={status} onChange={replaceStatus} />
+          </>
+        ) : error ? (
+          <ErrorCard error={error} onRetry={() => void load(true)} />
+        ) : (
+          <div className="space-y-4 py-2">
+            <Skeleton className="h-5 w-1/3" />
+            <Skeleton className="h-5 w-1/2" />
+          </div>
+        )}
       </CardContent>
     </Card>
   );
 }
 
-function SignInCard({ onSignedIn }: { onSignedIn: (status: MegaStatus) => void }) {
+function StatusRows({ status, onChange }: { status: MegaStatus; onChange: (status: MegaStatus) => void }) {
+  const { t } = useTranslation();
+  const lng = locale();
+  const missing = missingCommands(status);
+  const storage = status.storage;
+  const used = storage && storage.totalBytes > 0 ? storage.usedBytes / storage.totalBytes : null;
+  return (
+    <dl className="divide-y">
+      <DetailRow layout="responsive" label={t("mega.megacmd")}>
+        {status.installed ? (
+          <span className="tabular">
+            {status.version ? t("mega.version", { version: status.version }) : t("mega.installed")}
+          </span>
+        ) : (
+          <div className="space-y-1">
+            <MegaStatusBadge status={status} />
+            {missing.length ? (
+              <div className="text-xs text-muted-foreground">
+                {t("mega.missing")} <span className="font-mono">{missing.join(", ")}</span>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </DetailRow>
+      {status.installed ? (
+        <DetailRow layout="responsive" label={t("mega.account")}>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <MegaStatusBadge status={status} />
+            {status.loggedIn ? <SignOutButton onSignedOut={onChange} /> : <SignInButton onSignedIn={onChange} />}
+          </div>
+        </DetailRow>
+      ) : null}
+      {storage ? (
+        <DetailRow layout="responsive" label={t("mega.storage")}>
+          <div className="space-y-1.5">
+            <ProgressBar fraction={used} label={t("mega.storage")} className="max-w-sm" />
+            <div className="text-xs text-muted-foreground tabular">
+              {t("mega.storageUsed", {
+                used: formatBytes(storage.usedBytes, lng),
+                total: formatBytes(storage.totalBytes, lng),
+              })}
+            </div>
+          </div>
+        </DetailRow>
+      ) : null}
+    </dl>
+  );
+}
+
+function SignInButton({ onSignedIn }: { onSignedIn: (status: MegaStatus) => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}>
+        {t("mega.signIn")}
+      </Button>
+      {open ? <SignInDialog onClose={() => setOpen(false)} onSignedIn={onSignedIn} /> : null}
+    </>
+  );
+}
+
+function SignInDialog({ onClose, onSignedIn }: { onClose: () => void; onSignedIn: (status: MegaStatus) => void }) {
   const { t } = useTranslation();
   const toast = useToast();
   const errorText = useErrorText();
@@ -185,9 +191,8 @@ function SignInCard({ onSignedIn }: { onSignedIn: (status: MegaStatus) => void }
         password,
         authCode: showCode && code.trim() ? code.trim() : null,
       });
-      setPassword("");
-      setCode("");
       toast.success(t("mega.signInDone"));
+      onClose();
       onSignedIn(status);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === "mega_2fa_required") {
@@ -203,15 +208,14 @@ function SignInCard({ onSignedIn }: { onSignedIn: (status: MegaStatus) => void }
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("mega.signInTitle")}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="max-w-sm">
+    <Dialog onClose={onClose} dismissible={!pending} size="sm">
+      <form onSubmit={submit} className="contents">
+        <DialogHeader title={t("mega.signInTitle")} onClose={pending ? undefined : onClose} />
+        <DialogBody>
           <fieldset disabled={pending} className="space-y-4">
             <Field label={t("mega.email")}>
               <Input
+                autoFocus
                 type="email"
                 required
                 value={email}
@@ -242,28 +246,29 @@ function SignInCard({ onSignedIn }: { onSignedIn: (status: MegaStatus) => void }
                 />
               </Field>
             ) : (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowCode(true)}
-                  className="rounded text-sm font-medium text-primary hover:underline"
-                >
-                  {t("mega.haveCode")}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowCode(true)}
+                className="rounded text-sm font-medium text-primary hover:underline"
+              >
+                {t("mega.haveCode")}
+              </button>
             )}
             {needsCode && !error ? <Notice tone="info">{t("mega.codeRequired")}</Notice> : null}
             {error ? <Notice tone="error">{errorText(error)}</Notice> : null}
-            <div>
-              <Button type="submit">
-                {pending ? <Spinner /> : null}
-                {pending ? t("mega.signingIn") : t("mega.signIn")}
-              </Button>
-            </div>
           </fieldset>
-        </form>
-      </CardContent>
-    </Card>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={pending}>
+            {pending ? <Spinner /> : null}
+            {pending ? t("mega.signingIn") : t("mega.signIn")}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }
 

@@ -38,7 +38,6 @@ tables are tabular and right-aligned.
 | Works      |                  page content                     |
 | Imports  * |                                                   |
 | Downloads *|                                                   |
-| MEGA       |                                                   |
 | Settings   |                                                   |
 |            |                                                   |
 | ---------- |                                                   |
@@ -48,7 +47,7 @@ tables are tabular and right-aligned.
 +------------+---------------------------------------------------+
 ```
 
-- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, six
+- Desktop (1024px and up): a fixed 15rem sidebar with the wordmark, five
   destinations (icon and label), and a footer with the theme switch
   (light / dark / system, a three-way segmented control), Sign out when a
   password is configured, and the version.
@@ -74,8 +73,8 @@ Routes (history API, no hash; a small router of our own, no dependency):
 | `/imports/:id` | Import detail |
 | `/downloads` | Downloads |
 | `/downloads/:id` | Download detail |
-| `/mega` | MEGA |
 | `/settings` | Settings |
+| `/mega` | Goes to `/settings`, for older links |
 | `/sign-in` | Sign-in (only when `authRequired` and not authenticated) |
 
 On start the app calls `GET /api/session`. A `401` from any call sends the user
@@ -85,21 +84,42 @@ to `/sign-in` and back to the page afterwards.
 
 ### Overview
 
-- A row of four stat tiles: Active works, Removed works, Files (count and total
-  size), Index revision (with "updated" relative time).
-- Last import card: file name, relative time, status badge, the counts that
+- Attention list first: what will not get better without the administrator, one
+  line each with its explanation and a link to the page that deals with it.
+  In this order:
+  1. Downloads unavailable, with the queue status `message`.
+  2. The queue paused by itself, with the reason, what to do before Resume, and
+     the link the [Downloads](#downloads) notice gives (Downloads for the
+     transfer quota).
+  3. A MEGAcmd problem (`message` in MegaStatus), unless the queue is paused
+     with `mega_unavailable`.
+  4. The last import failed, with its reason.
+  5. Failed downloads a retry can still help: the `total` of `view=unresolved`.
+  6. Row errors of the last import, when it completed.
+
+  A pause by hand is a choice and public links need no MEGA account, so neither
+  a manual pause nor a signed-out MEGA is listed. With nothing to list, one line
+  says "Nothing needs attention", once every source has answered; items show as
+  they become known. A source that fails shows "Some checks failed" with Retry.
+- Three stat tiles: Works (active, with the removed count when not zero), Files
+  (count and total size), Downloaded (out of all files that are not `.par2`
+  files).
+- Downloads card: the queue state (Running, Paused with its reason, Idle,
+  Unavailable) and the running and queued item counts, live from the shell's
+  queue poll, and a link to `/downloads`.
+- Last import card: file name, status badge, relative time, the counts that
   are not zero (inserted, updated, restored, removed, errors), a link to its
   detail. Empty state: "No imports yet" and a primary "Import a workbook"
   button to `/imports`.
 - MEGA card: a status badge (Signed in as …, Signed out, MEGAcmd missing) and a
-  link to `/mega`. Loads `GET /api/mega/status` on its own, so a slow MEGAcmd
+  link to Settings. `GET /api/mega/status` loads on its own, so a slow MEGAcmd
   never holds the page.
-- Downloads card: the queue state (Running, Paused with its reason, Idle),
-  the running and queued item counts, downloaded files out of all files that
-  are not `.par2` files, and a link to `/downloads`.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
-  a copy button, and access state: Open, or "Token required (n tokens)", linking
-  to Settings.
+  a copy button, access state (Open, or "Token required (n tokens)"), the index
+  revision with its relative time, and a link to Settings.
+- `GET /api/overview` and the failed downloads load again when the shell's polls
+  show that an import started or finished, or that the running or queued item
+  count changed.
 
 ### Works
 
@@ -113,20 +133,31 @@ to `/sign-in` and back to the page afterwards.
   "circle · voice actors", Type, Sale date, Size, Files, Updated. Files shows
   `downloaded / total`, counting files that are not `.par2` files
   (`downloadedLinkCount` out of `linkCount - par2LinkCount`), with a check
-  icon when complete and a spinner while `downloadActive`. Removed works are
-  muted with a Removed badge. Long text
-  truncates with a title tooltip. Header cells sort.
+  icon when complete. While `downloadActive` it shows a spinner, or a pause
+  icon when the queue is paused and nothing runs. Where the table is too narrow
+  for the Files column, the same text and icon are a second line under Size.
+  Removed works are muted with a Removed badge. Long text truncates with a
+  title tooltip. Header cells sort, and the header stays in view while the
+  page scrolls.
+- The list reloads by itself when the queue's running or queued count changes
+  and when an import starts or finishes (the types too). Rows dim only while
+  they answer earlier filters or an earlier page, and a failed reload keeps
+  them.
 - Selection: the checkbox column and a header checkbox for the page. The
   selection is a set of codes kept in memory across pages and filters (not in
-  the URL), at most 500. While it is not empty, a bar above the table shows
-  "n selected", Clear, and a primary Download that opens a confirm dialog:
-  works, files, and size still to download (from the selected rows' counts
-  and `linkBytes`; `.par2` files are left out, as the request leaves them
-  out, and the size of a work that has some downloaded files or `.par2` files
-  is its share by file count, marked as an estimate), the free space and pending
-  bytes from QueueStatus, and Download. The result toasts the queued count
-  and lists skipped works with their reason; queued works leave the selection.
-  A `507` or `503` shows its message in the dialog.
+  the URL), at most 500. While it is not empty, a bar floats at the bottom of
+  the list, so no row moves when it appears: a Clear icon button, "n
+  selected", and a primary Download. Once the whole page is selected and the
+  filters match more works, it also offers "Select all n" ("Select the first
+  500" past the limit), which reads the matching works in the list's order.
+- Download opens a confirm dialog: works, files, and size still to download
+  (from the selected rows' counts and `linkBytes`; `.par2` files are left out,
+  as the request leaves them out, and the size of a work that has some
+  downloaded files or `.par2` files is its share by file count, marked as an
+  estimate), the free space and pending bytes from QueueStatus, and Download.
+  The result toasts the queued count and lists skipped works with their reason;
+  queued works leave the selection. A `507` or `503` shows its message in the
+  dialog.
 - Pager: page size (25, 50, 100), previous and next, page numbers with gaps.
 - All list state lives in the URL query (`q`, `status`, `type`, `download`,
   `circle`, `voiceActor`, `sort`, `order`, `page`, `pageSize`, `work`), so
@@ -135,10 +166,12 @@ to `/sign-in` and back to the page afterwards.
 - Selecting a row sets `work=<code>` and opens the detail drawer: a 30rem panel
   beside the table on wide screens, a full-height sheet on narrow ones; Esc and
   the close button clear `work`.
-- Drawer content: the code with a copy button; the title (serif); badges for
-  type and Removed; a definition list (circle and each voice actor are buttons
-  that set the list filter; sale date; tags; note; archive size; MP3 size;
-  first and last import as links; changed revision); and Files.
+- Drawer content, in order: the code with a copy button; the title (serif,
+  marked `lang="ja"` so Japanese text gets a serif font too); badges for type
+  and Removed; the circle, then the voice actors, each a button that sets the
+  list filter; Files; Details, a definition list (sale date; tags; note;
+  archive size; MP3 size; first and last import as links; changed revision);
+  and Downloads.
 - Files: the heading shows the file count, or `downloaded / total` as in the
   table once any file is downloaded. Per file a checkbox, the file name
   (mono), size, its state (a Downloaded badge with the date in a tooltip,
@@ -147,10 +180,11 @@ to `/sign-in` and back to the page afterwards.
   icon button; then the total, "Copy all links", and a primary
   "Download (size)" for the checked files. Files not yet downloaded, not in
   the queue, and not `.par2` files start checked; a `.par2` file can still be
-  checked by hand. Download sends
-  `linkIds` for the checked files without a dialog, shows the toast, and
-  refreshes the drawer, which then polls the work every 2 seconds while any of
-  its files is queued or running. Below, the work's downloads
+  checked by hand. Download sends `linkIds` for the checked files without a
+  dialog, shows the toast, and refreshes the drawer, which then polls the work
+  every 2 seconds while any of its files is queued or running. It also reloads
+  when the queue's counts change.
+- Downloads: the work's finished downloads
   (`GET /api/downloads?work=<code>&view=history`, latest 5) with status and a
   link to each.
 - Loading uses skeleton rows; an error replaces the table with a retry card
@@ -177,41 +211,54 @@ to `/sign-in` and back to the page afterwards.
 
 ### Downloads
 
-- Header actions: Pause or Resume (the queue's state decides which).
-- Queue card: state badge (Running, Idle, Paused with its reason in words:
-  by you, disk space low, MEGA transfer quota, MEGAcmd unavailable, MEGA
-  signed out), running and queued item counts, pending size, and the disk as a
-  bar of used / total with the minimum free space marked. When `available` is
-  false, an error state with its `message` replaces the counts.
+- Header: the queue state badge (Running, Idle, or Paused by you) and Pause or
+  Resume (the queue's state decides which).
+- Queue notice, only when the queue cannot move by itself. After an automatic
+  pause it replaces the badge: the reason in words (disk space low, MEGA
+  transfer quota, MEGAcmd unavailable, MEGA signed out), what to do before
+  Resume, and a link to Settings, where that is done (none for the transfer
+  quota). When `available` is false, an error with its `message` replaces the
+  counts.
+- Queue summary, one strip: running and queued item counts, pending size, and
+  the disk as a bar of used / total with the minimum free space marked.
 - Active list (`view=active`, polled every 2 seconds while not empty, else
-  every 15): per download, the code (mono) and title, the folder (mono,
-  muted), a progress bar of `doneBytes / totalBytes` with the file counts, and
-  Cancel (with a confirm). A row expands to its items: file name, size,
-  status badge, percent while running. A row's title opens `/downloads/:id`.
-- History table (`view=history`, paged): finished (relative), code, title,
-  status badge, files (`completed / total`), size, duration. A row opens
+  every 15). A download with a running item shows the code (mono) and title,
+  the folder (mono, muted), a progress bar of `doneBytes / totalBytes` with the
+  file counts, a status badge, and Cancel (with a confirm). The others wait
+  under "Queued", one line each: code, title, file count (`completed / total`
+  when partly finished), size, Cancel. Five waiting ones show until the list
+  is opened. Every row expands to its items: file name, size, status badge,
+  percent while running. A row's title opens `/downloads/:id`.
+- Failed list (`view=unresolved`), only when there are any: code, title, the
+  reasons from `errorCodes` in words, how many files failed (not on a phone),
+  when, and Retry. Retry all retries the listed ones in order and stops at the
+  first refusal. Five show until the list is opened.
+- History table (`view=history`, paged), with a result filter (`status`):
+  finished (relative), code, title, status badge, files (`completed / total`),
+  size, duration (from `startedAt`; a dash when nothing started). A row opens
   `/downloads/:id`.
 - Download detail: the summary (work as a link to `/works?work=<code>`,
   folder, times, counts) and the items table (position, file name, size,
   status, attempts, error code, message cut to one line and expandable).
   Retry (when any item failed or was canceled) and Cancel (while active) in
-  the header.
-
-### MEGA
-
-- Status card: MEGAcmd version or "Not installed" (with the missing commands),
-  the account line, and storage as a bar with used / total. A Refresh icon
-  button (`?refresh=1`).
-- Signed out: a sign-in form with email, password, and a 2FA code field that
-  appears when the server answers `mega_2fa_required` (with the password kept)
-  or when "I have a 2FA code" is chosen. Signing in can take half a minute; the
-  button shows progress and the form stays disabled.
-- Signed in: a "Sign out of MEGA" outline-destructive button with a confirm
-  dialog. While download items run, the dialog says they stop and the queue
-  pauses.
+  the header. A `running` download with no running item shows Paused while the
+  queue is paused, else Queued.
 
 ### Settings
 
+- MEGA, first because other pages link here for the account: the MEGAcmd
+  version or "MEGAcmd missing" (with the missing commands), the account line,
+  and storage as a bar with used / total. The header shows when the status was
+  checked and a Refresh icon button (`?refresh=1`). It loads on its own, so a
+  slow MEGAcmd never holds the other cards.
+  - Signed out: "Sign in" opens a dialog with email, password, and a 2FA code
+    field that appears when the server answers `mega_2fa_required` (with the
+    password kept) or when "I have a 2FA code" is chosen. Signing in can take
+    half a minute; the button shows progress, and the dialog stays open and
+    disabled until it ends.
+  - Signed in: a "Sign out of MEGA" outline-destructive button with a confirm
+    dialog. While download items run, the dialog says they stop and the queue
+    pauses.
 - Work Index API: the base URL with copy; the tokens table (name, `…hint`,
   created, last used, Revoke with confirm); "Create token" opens a dialog for a
   name and then shows the token once with a copy button and a warning that it
@@ -235,9 +282,10 @@ A centered card with the wordmark, a password field, and Sign in.
 ```text
 frontend/src/
   app/          App, router, shell (sidebar, header), theme mode, session gate
-  pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Mega, Settings, SignIn
+  pages/        Overview, Works, Imports, ImportDetail, Downloads, DownloadDetail, Settings, SignIn
   features/     works/ (list state <-> URL, table, drawer, selection), imports/ (upload, job polling),
-                downloads/ (queue polling, progress, request dialog)
+                downloads/ (queue polling, progress, request dialog), overview/ (attention list),
+                mega/ (account card, sign-in dialog)
   components/   page parts shared across pages (page header, detail rows, copy button); ui/ primitives copied from Kikoto
   lib/          api client (fetch wrapper, X-DLTree-Request header, error type), hooks (useQuery, usePolling,
                 useInterval), format (bytes, dates, numbers), i18n setup
@@ -247,15 +295,17 @@ frontend/src/
 - `lib/api.ts` holds typed functions for every route in the Admin API and the
   response types; pages never call `fetch` directly.
 - Page data loads with `useQuery`; a page that reloads on a timer adds
-  `useInterval`. A poll whose next wait depends on the answer (the active job,
-  the download queue, a followed import job) uses `usePolling`. Lint bans
+  `useInterval`, and one that follows a value the shell already polls reloads
+  with `useOnChange`. A poll whose next wait depends on the answer (the active
+  job, the download queue, a followed import job) uses `usePolling`. Lint bans
   `setTimeout` and `setInterval` outside `lib/hooks.ts` and a short list of
   UI timers.
 - Package manager: npm, as in Kikoto, with a committed `package-lock.json`.
   Node 24 (`.nvmrc`).
 - Tests (Vitest): the works URL-state parser and serializer, the byte and date
   formatters, the API error mapping, the works selection (page toggle, the
-  500 cap, removal after a request), and the drawer's default file selection.
+  500 cap, removal after a request), the drawer's default file selection, and
+  the download status shown while the queue is paused.
   No browser tests.
 - Dev: `npm run dev` serves on 127.0.0.1:5173 and proxies `/api` and
   `/work-index` to `127.0.0.1:7648`. `VITE_MOCK=1` turns on a dev-only mock of

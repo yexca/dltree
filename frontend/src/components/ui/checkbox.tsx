@@ -29,7 +29,7 @@ export function Checkbox({
       disabled={disabled}
       data-state={mixed ? "indeterminate" : checked ? "checked" : "unchecked"}
       className={cn(
-        "touch-target inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+        "touch-target inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border align-middle transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
         checked || mixed
           ? "border-primary bg-primary text-primary-foreground"
           : "border-input bg-background hover:bg-muted",

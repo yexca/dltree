@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
+import type { AutoPauseReason } from "@/features/downloads/state";
 import type { DownloadStatus, PauseReason, QueueStatus } from "@/lib/api";
 
 export type QueueState = "unavailable" | "paused" | "running" | "idle";
@@ -33,6 +34,22 @@ export function usePauseReasonText() {
         return null;
     }
   };
+}
+
+/** What an automatic pause says: the reason, what to do before Resume, and where, when that is another page. */
+export function usePauseNotice() {
+  const { t } = useTranslation();
+  const reasonText = usePauseReasonText();
+  return (reason: AutoPauseReason) => ({
+    title: t("downloads.pausedNotice", { reason: reasonText(reason) }),
+    help: t(`downloads.pauseHelp.${reason}`),
+    fix: {
+      disk_space: { href: "/settings", label: t("downloads.pauseAction.disk_space") },
+      mega_quota: null,
+      mega_unavailable: { href: "/settings", label: t("downloads.pauseAction.mega_unavailable") },
+      mega_signed_out: { href: "/settings", label: t("downloads.pauseAction.mega_signed_out") },
+    }[reason],
+  });
 }
 
 /** Running, Idle, Unavailable, or Paused with its reason in words. */
@@ -68,8 +85,10 @@ export function QueueStateBadge({
 
 export function useDownloadStatusText() {
   const { t } = useTranslation();
-  return (status: DownloadStatus) => {
+  return (status: DownloadStatus | "paused") => {
     switch (status) {
+      case "paused":
+        return t("downloads.status.paused");
       case "queued":
         return t("downloads.status.queued");
       case "running":
@@ -86,8 +105,22 @@ export function useDownloadStatusText() {
   };
 }
 
-export function DownloadStatusBadge({ status, percent }: { status: DownloadStatus; percent?: string | null }) {
+export function DownloadStatusBadge({
+  status,
+  percent,
+}: {
+  /** An item's own status, or a download's from `shownDownloadStatus`. */
+  status: DownloadStatus | "paused";
+  percent?: string | null;
+}) {
   const text = useDownloadStatusText();
+  if (status === "paused")
+    return (
+      <Badge variant="secondary">
+        <Pause />
+        {text(status)}
+      </Badge>
+    );
   if (status === "running")
     return (
       <Badge variant="info" className="tabular">

@@ -81,7 +81,7 @@ still counts toward `link_count` and `link_bytes`.
 | `folder` | Rendered folder, relative to `DLTREE_DOWNLOADS_DIR`, `/`-separated. Fixed when the row is created. |
 | `status` | `queued`, `running`, `completed`, `failed`, `canceled`; follows the items. |
 | `total_bytes` | Sum of the items' `size_bytes`. |
-| `created_at`, `started_at`, `finished_at` | Created; first item started; no item active any more (cleared by a retry). |
+| `created_at`, `started_at`, `finished_at` | Created; first item of the current run started (`NULL` before that); no item active any more. A retry of a finished download clears the last two. |
 
 `download_items`:
 
@@ -98,7 +98,7 @@ still counts toward `link_count` and `link_bytes`.
 
 Indexes serve the queue (`status, download_id, position`), "is this link
 already queued" (`link_id, status`), a download's items
-(`download_id, position`), the active and history lists of downloads
+(`download_id, position`), the lists of downloads by status
 (`status, id`), and a work's downloads (`work_id, status`).
 
 ### `api_tokens`

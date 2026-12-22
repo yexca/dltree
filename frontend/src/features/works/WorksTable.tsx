@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Pause } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +19,7 @@ const col = {
   code: "hidden @md:table-cell",
   type: "hidden @2xl:table-cell",
   saleDate: "hidden @3xl:table-cell",
+  /** Below this width the size cell shows the file state on a second line. */
   files: "hidden @xl:table-cell",
   updated: "hidden @5xl:table-cell",
 };
@@ -72,9 +73,49 @@ function PlainHeader({ children, className }: { children: ReactNode; className?:
   );
 }
 
+/** How many of the work's files are downloaded, with an icon while they are queued or once all are. */
+function FilesState({ work, held, className }: { work: WorkListItem; held: boolean; className?: string }) {
+  const { t } = useTranslation();
+  const lng = locale();
+  const files = countedFiles(work);
+  const complete = files > 0 && work.downloadedLinkCount >= files;
+  const title = work.downloadActive
+    ? held
+      ? t("works.filesPaused")
+      : t("works.filesActive")
+    : complete
+      ? t("works.filesComplete")
+      : undefined;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center justify-end gap-1",
+        work.downloadedLinkCount === 0 && "text-muted-foreground",
+        className,
+      )}
+      title={title}
+    >
+      {work.downloadActive ? (
+        held ? (
+          <Pause className="size-3.5 text-warning" aria-hidden="true" />
+        ) : (
+          <Spinner className="size-3.5 text-primary" />
+        )
+      ) : complete ? (
+        <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+      ) : null}
+      {t("works.filesOf", {
+        done: formatNumber(work.downloadedLinkCount, lng),
+        total: formatNumber(files, lng),
+      })}
+    </span>
+  );
+}
+
 export function WorksTable({
   items,
-  loading,
+  stale,
+  held,
   pageSize,
   sort,
   order,
@@ -86,7 +127,10 @@ export function WorksTable({
   onTogglePage,
 }: {
   items: WorkListItem[] | undefined;
-  loading: boolean;
+  /** The rows answer the previous filters or page: they are dimmed until the new ones come. */
+  stale: boolean;
+  /** The queue is paused with nothing running: queued works wait instead of downloading. */
+  held: boolean;
   pageSize: number;
   sort: WorkSort;
   order: SortOrder;
@@ -104,8 +148,9 @@ export function WorksTable({
   return (
     <div className="@container">
       <table className="w-full table-fixed border-collapse text-sm">
-        <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-          <tr>
+        {/* Sticks under the narrow layout's top bar. The line is a shadow: a collapsed border stays behind. */}
+        <thead className="sticky top-14 z-10 bg-card text-left text-xs text-muted-foreground lg:top-0">
+          <tr className="bg-muted/40 [&>th]:shadow-[inset_0_-1px_0_hsl(var(--border))]">
             <th scope="col" className="w-10 py-2 pl-3 pr-0">
               <Checkbox
                 checked={pageState === "all"}
@@ -147,7 +192,7 @@ export function WorksTable({
             />
           </tr>
         </thead>
-        <tbody className={cn("transition-opacity", loading && items && "opacity-60")}>
+        <tbody className={cn("transition-opacity", stale && "opacity-60")}>
           {items === undefined
             ? Array.from({ length: Math.min(pageSize, 12) }, (_, index) => (
                 <tr key={index} className="border-b last:border-b-0">
@@ -182,8 +227,6 @@ export function WorksTable({
                 const byline = [work.circle, work.voiceActors.join(", ")].filter(Boolean).join(" · ");
                 const isSelected = work.code === selected;
                 const checked = selection.has(work.code);
-                const files = countedFiles(work);
-                const complete = files > 0 && work.downloadedLinkCount >= files;
                 return (
                   <tr
                     key={work.code}
@@ -197,7 +240,7 @@ export function WorksTable({
                       }
                     }}
                     className={cn(
-                      "cursor-pointer border-b outline-none transition-colors last:border-b-0 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "cursor-pointer scroll-mb-20 scroll-mt-24 border-b outline-none transition-colors last:border-b-0 lg:scroll-mt-10 hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       checked && "bg-primary/5",
                       isSelected && "bg-accent/70 hover:bg-accent/70",
                       work.deleted && "text-muted-foreground",
@@ -241,27 +284,12 @@ export function WorksTable({
                     <td className={cn("truncate px-3 py-2.5 tabular", col.saleDate)} title={work.saleDate ?? undefined}>
                       {formatSaleDate(work.saleDate, lng)}
                     </td>
-                    <td className="truncate px-3 py-2.5 text-right tabular">{formatBytes(work.sizeBytes, lng)}</td>
+                    <td className="px-3 py-2.5 text-right tabular">
+                      <div className="truncate">{formatBytes(work.sizeBytes, lng)}</div>
+                      <FilesState work={work} held={held} className="flex text-xs @xl:hidden" />
+                    </td>
                     <td className={cn("px-3 py-2.5 text-right tabular", col.files)}>
-                      <span
-                        className={cn(
-                          "inline-flex items-center justify-end gap-1",
-                          work.downloadedLinkCount === 0 && !complete && "text-muted-foreground",
-                        )}
-                        title={
-                          work.downloadActive ? t("works.filesActive") : complete ? t("works.filesComplete") : undefined
-                        }
-                      >
-                        {work.downloadActive ? (
-                          <Spinner className="size-3.5 text-primary" />
-                        ) : complete ? (
-                          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                        ) : null}
-                        {t("works.filesOf", {
-                          done: formatNumber(work.downloadedLinkCount, lng),
-                          total: formatNumber(files, lng),
-                        })}
-                      </span>
+                      <FilesState work={work} held={held} />
                     </td>
                     <td
                       className={cn("truncate px-3 py-2.5 text-right text-muted-foreground tabular", col.updated)}

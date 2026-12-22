@@ -14,6 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import { byteFraction, DownloadStatusBadge, useSkipReasonText } from "@/features/downloads/labels";
+import { useQueue } from "@/features/downloads/queue";
+import { queueActivityKey } from "@/features/downloads/state";
 import {
   countedFiles,
   defaultFileSelection,
@@ -25,7 +27,7 @@ import { api, ApiError, type SizeField, type WorkDetail, type WorkLink } from "@
 import { cn } from "@/lib/cn";
 import { useErrorText } from "@/lib/errorText";
 import { formatBytes, formatDateTime, formatNumber, formatPercent, formatRelative, formatSaleDate } from "@/lib/format";
-import { useInterval, useNow, useQuery } from "@/lib/hooks";
+import { useInterval, useNow, useOnChange, useQuery } from "@/lib/hooks";
 import { locale } from "@/lib/i18n";
 
 export function WorkDrawer({
@@ -46,6 +48,8 @@ export function WorkDrawer({
   // While any file is queued or running, follow it.
   const active = work ? work.links.some((link) => link.activeDownload !== null) : false;
   useInterval(query.reload, active ? 2_000 : null);
+  // Files queued from elsewhere, such as the list's selection, show too.
+  useOnChange(queueActivityKey(useQueue().status), query.reload);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -99,6 +103,52 @@ function FilterButton({ value, title, onClick }: { value: string; title: string;
   );
 }
 
+/** The circle, then the voice actors, as in the list; each one filters it. */
+function Credits({
+  work,
+  onFilter,
+}: {
+  work: WorkDetail;
+  onFilter: (change: { circle?: string; voiceActor?: string }) => void;
+}) {
+  const { t } = useTranslation();
+  const { circle, voiceActors, voiceActorsRaw } = work;
+  if (!circle && voiceActors.length === 0 && !voiceActorsRaw) return null;
+  return (
+    <dl className="mt-2 space-y-1 text-sm">
+      {circle ? (
+        <div>
+          <dt className="sr-only">{t("works.drawer.circle")}</dt>
+          <dd>
+            <FilterButton
+              value={circle}
+              title={t("works.drawer.filterBy", { value: circle })}
+              onClick={() => onFilter({ circle })}
+            />
+          </dd>
+        </div>
+      ) : null}
+      {voiceActors.length > 0 || voiceActorsRaw ? (
+        <div>
+          <dt className="sr-only">{t("works.drawer.voiceActors")}</dt>
+          <dd className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+            {voiceActors.length > 0
+              ? voiceActors.map((name) => (
+                  <FilterButton
+                    key={name}
+                    value={name}
+                    title={t("works.drawer.filterBy", { value: name })}
+                    onClick={() => onFilter({ voiceActor: name })}
+                  />
+                ))
+              : voiceActorsRaw}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}
+
 function sizeText(size: SizeField, lng: string) {
   if (size.raw) {
     const formatted = size.bytes !== null ? formatBytes(size.bytes, lng) : null;
@@ -120,7 +170,10 @@ function WorkDetailBody({
   const lng = locale();
   return (
     <div>
-      <h2 className="text-xl font-semibold leading-snug">{work.title ?? t("common.untitled")}</h2>
+      {/* Titles are Japanese: without lang, the browser picks a sans-serif for them in the serif heading. */}
+      <h2 lang={work.title ? "ja" : undefined} className="text-xl font-semibold leading-snug">
+        {work.title ?? t("common.untitled")}
+      </h2>
       {work.workType || work.deleted ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {work.workType ? <Badge>{work.workType}</Badge> : null}
@@ -128,34 +181,12 @@ function WorkDetailBody({
         </div>
       ) : null}
 
-      <dl className="mt-4 divide-y border-y">
-        <DetailRow layout="side" label={t("works.drawer.circle")}>
-          {work.circle ? (
-            <FilterButton
-              value={work.circle}
-              title={t("works.drawer.filterBy", { value: work.circle })}
-              onClick={() => onFilter({ circle: work.circle ?? undefined })}
-            />
-          ) : (
-            "—"
-          )}
-        </DetailRow>
-        <DetailRow layout="side" label={t("works.drawer.voiceActors")}>
-          {work.voiceActors.length ? (
-            <span className="flex flex-wrap gap-x-3 gap-y-1">
-              {work.voiceActors.map((name) => (
-                <FilterButton
-                  key={name}
-                  value={name}
-                  title={t("works.drawer.filterBy", { value: name })}
-                  onClick={() => onFilter({ voiceActor: name })}
-                />
-              ))}
-            </span>
-          ) : (
-            (work.voiceActorsRaw ?? "—")
-          )}
-        </DetailRow>
+      <Credits work={work} onFilter={onFilter} />
+
+      <FilesSection work={work} onRequested={onRequested} />
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold">{t("works.drawer.details")}</h3>
+      <dl className="divide-y border-y">
         <DetailRow layout="side" label={t("works.drawer.saleDate")}>
           {formatSaleDate(work.saleDate, lng)}
         </DetailRow>
@@ -199,7 +230,6 @@ function WorkDetailBody({
         ) : null}
       </dl>
 
-      <FilesSection work={work} onRequested={onRequested} />
       <WorkDownloads code={work.code} activeFiles={work.links.filter((link) => link.activeDownload).length} />
     </div>
   );

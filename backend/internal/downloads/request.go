@@ -411,6 +411,11 @@ func (q *Queue) Retry(ctx context.Context, id int64) (Download, error) {
 		return Download{}, fmt.Errorf("downloads: retry: %w", err)
 	}
 	if n, _ := r.RowsAffected(); n > 0 {
+		// A finished download starts a new run; one that is still active goes on.
+		if _, err := tx.ExecContext(ctx, `UPDATE downloads SET started_at = NULL
+			WHERE id = ? AND finished_at IS NOT NULL`, id); err != nil {
+			return Download{}, fmt.Errorf("downloads: retry: %w", err)
+		}
 		if err := refreshDownload(ctx, tx, id, now); err != nil {
 			return Download{}, err
 		}

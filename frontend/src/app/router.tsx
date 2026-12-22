@@ -42,9 +42,9 @@ export type Route =
   | { name: "importDetail"; id: number }
   | { name: "downloads" }
   | { name: "downloadDetail"; id: number }
-  | { name: "mega" }
   | { name: "settings" }
   | { name: "signIn" }
+  | { name: "redirect"; to: string }
   | { name: "notFound" };
 
 export function matchRoute(pathname: string): Route {
@@ -58,12 +58,13 @@ export function matchRoute(pathname: string): Route {
       return { name: "imports" };
     case "/downloads":
       return { name: "downloads" };
-    case "/mega":
-      return { name: "mega" };
     case "/settings":
       return { name: "settings" };
     case "/sign-in":
       return { name: "signIn" };
+    // Links and bookmarks to the MEGA account, which is a card in Settings.
+    case "/mega":
+      return { name: "redirect", to: "/settings" };
   }
   const detail = /^\/imports\/(\d+)$/.exec(path);
   if (detail) return { name: "importDetail", id: Number(detail[1]) };

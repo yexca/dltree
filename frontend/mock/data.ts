@@ -108,7 +108,7 @@ function makeWorks(count: number): MockWork[] {
       title:
         rand() < 0.02
           ? null
-          : `Example title ${String(index).padStart(3, "0")}${rand() < 0.15 ? " with a longer subtitle that needs truncation in narrow columns" : ""}`,
+          : `${index % 4 === 0 ? "例のタイトル" : "Example title"} ${String(index).padStart(3, "0")}${rand() < 0.15 ? " with a longer subtitle that needs truncation in narrow columns" : ""}`,
       circle: rand() < 0.03 ? null : pick(circles),
       voiceActors: names,
       voiceActorsRaw: names.length ? names.join(" / ") : null,

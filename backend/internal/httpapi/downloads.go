@@ -76,9 +76,21 @@ func (s *server) listDownloads(w http.ResponseWriter, r *http.Request) {
 	switch view {
 	case "":
 		view = downloads.ViewActive
-	case downloads.ViewActive, downloads.ViewHistory:
+	case downloads.ViewActive, downloads.ViewHistory, downloads.ViewUnresolved:
 	default:
-		httpx.WriteError(w, r, httpx.BadRequest("view must be active or history."))
+		httpx.WriteError(w, r, httpx.BadRequest("view must be active, history, or unresolved."))
+		return
+	}
+	status := q.Get("status")
+	switch status {
+	case "":
+	case downloads.StatusCompleted, downloads.StatusFailed, downloads.StatusCanceled:
+		if view != downloads.ViewHistory {
+			httpx.WriteError(w, r, httpx.BadRequest("status needs view=history."))
+			return
+		}
+	default:
+		httpx.WriteError(w, r, httpx.BadRequest("status must be completed, failed, or canceled."))
 		return
 	}
 	page, pageSize, err := paging(r)
@@ -87,7 +99,7 @@ func (s *server) listDownloads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.Downloads.List(r.Context(), downloads.ListParams{
-		View: view, WorkCode: q.Get("work"), Page: page, PageSize: pageSize,
+		View: view, WorkCode: q.Get("work"), Status: status, Page: page, PageSize: pageSize,
 	})
 	if err != nil {
 		httpx.WriteError(w, r, err)

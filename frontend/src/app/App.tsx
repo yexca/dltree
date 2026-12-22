@@ -15,7 +15,6 @@ import { DownloadDetailPage } from "@/pages/DownloadDetailPage";
 import { DownloadsPage } from "@/pages/DownloadsPage";
 import { ImportDetailPage } from "@/pages/ImportDetailPage";
 import { ImportsPage } from "@/pages/ImportsPage";
-import { MegaPage } from "@/pages/MegaPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SignInPage } from "@/pages/SignInPage";
@@ -47,6 +46,7 @@ function Routes() {
   const pathname = usePathname();
   const search = useSearch();
   const route = matchRoute(pathname);
+  const redirect = route.name === "redirect" ? route.to : null;
   const needSignIn = session.authRequired && !session.authenticated;
 
   useEffect(() => {
@@ -55,8 +55,10 @@ function Routes() {
       navigate(next === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(next)}`, { replace: true });
     } else if (!needSignIn && route.name === "signIn") {
       navigate(safeNext(new URLSearchParams(search).get("next")), { replace: true });
+    } else if (redirect) {
+      navigate(redirect, { replace: true });
     }
-  }, [needSignIn, route.name, pathname, search]);
+  }, [needSignIn, route.name, redirect, pathname, search]);
 
   if (needSignIn) return route.name === "signIn" ? <SignInPage /> : null;
   if (route.name === "signIn") return null;
@@ -85,10 +87,10 @@ function RoutePage({ route }: { route: Route }) {
       return <DownloadsPage />;
     case "downloadDetail":
       return <DownloadDetailPage key={route.id} id={route.id} />;
-    case "mega":
-      return <MegaPage />;
     case "settings":
       return <SettingsPage />;
+    case "redirect":
+      return null;
     default:
       return <NotFoundPage />;
   }

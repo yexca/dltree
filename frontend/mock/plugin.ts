@@ -510,9 +510,17 @@ async function handle(state: MockState, req: Request, res: ServerResponse) {
     if (method === "GET") {
       const { page, pageSize } = paging(params);
       const view = params.get("view") ?? "active";
-      if (view !== "active" && view !== "history") throw new HttpError(400, "invalid_request", "Unknown view.");
+      if (!["active", "history", "unresolved"].includes(view))
+        throw new HttpError(400, "invalid_request", "Unknown view.");
+      const status = params.get("status");
+      if (status && (view !== "history" || !["completed", "failed", "canceled"].includes(status)))
+        throw new HttpError(400, "invalid_request", "Unknown status.");
       await sleep(150);
-      return send(res, 200, pageOf(listDownloads(state, view, params.get("work")).map(summary), page, pageSize));
+      return send(
+        res,
+        200,
+        pageOf(listDownloads(state, view, params.get("work"), status).map(summary), page, pageSize),
+      );
     }
     if (method === "POST") {
       const body = await readJson(req);

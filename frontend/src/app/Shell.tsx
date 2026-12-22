@@ -1,5 +1,4 @@
 import {
-  Cloud,
   Download,
   FileUp,
   LayoutDashboard,
@@ -111,7 +110,6 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       icon: <Download />,
       match: (path) => path.startsWith("/downloads"),
     },
-    { href: "/mega", label: t("nav.mega"), icon: <Cloud />, match: (path) => path.startsWith("/mega") },
     { href: "/settings", label: t("nav.settings"), icon: <Settings />, match: (path) => path.startsWith("/settings") },
   ];
 

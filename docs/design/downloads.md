@@ -185,7 +185,9 @@ A download's status follows its items after every change:
 - Retry (a download): its `failed` and `canceled` items go back to `queued`
   with their exit code, error code, message, and `finished_at` cleared (the
   space check of [Requesting](#requesting) applies), and the download is
-  `queued` or `running` again with `finished_at` cleared.
+  `queued` or `running` again with `finished_at` cleared. A download that had
+  finished also has `started_at` cleared: its next start begins a new run, so
+  its duration never includes the time before the retry.
 - Signing out of MEGA pauses the queue with `mega_signed_out` and stops
   running items back to `queued` before `mega-logout` runs.
 - Changing `download.concurrency` applies at once: a lower value lets running
