@@ -4,13 +4,13 @@ GO_LDFLAGS := -X github.com/yexca/dltree/backend/internal/buildinfo.Version=$(VE
 DOCKER_IMAGE ?= dltree:local
 DEV_DIR := $(CURDIR)/.dev
 
-.PHONY: check sensitive-check sensitive-check-history \
+.PHONY: check sensitive-check sensitive-check-history docs-check commits-check \
 	backend-check backend-fmt backend-vet backend-test backend-test-full backend-build \
 	frontend-install frontend-check frontend-build dev-backend dev-frontend \
 	docker-build docker-build-multiarch smoke
 
 ## Everything portable
-check: sensitive-check backend-check frontend-check
+check: sensitive-check docs-check commits-check backend-check frontend-check
 
 ## Real data in Git (rules in scripts/check-sensitive.mjs)
 # The self-test, then every file in the index.
@@ -22,6 +22,18 @@ sensitive-check:
 REVS ?= HEAD
 sensitive-check-history:
 	node scripts/check-sensitive.mjs --history $(REVS)
+
+## Links to files and headings, in Markdown and in code comments
+# The self-test, then every file in the working tree.
+docs-check:
+	node --test scripts/check-doc-links.test.mjs
+	node scripts/check-doc-links.mjs
+
+## Commit subjects (format in docs/design/deployment.md#commit-format)
+# The self-test, then every commit reachable from REVS that holds the check.
+commits-check:
+	node --test scripts/check-commits.test.mjs
+	node scripts/check-commits.mjs $(REVS)
 
 ## Backend
 backend-check: backend-fmt backend-vet backend-test

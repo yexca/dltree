@@ -12,7 +12,7 @@ once, through the legacy import (see [Data Model](data-model.md#legacy-import)).
 
 ## Scope
 
-### v1
+### Included
 
 - Import a DL tree workbook (`.xlsx`) from the web UI or the CLI, as a
   background job with progress, full-sync semantics, and a guard against large
@@ -27,9 +27,6 @@ once, through the legacy import (see [Data Model](data-model.md#legacy-import)).
   optional Bearer tokens that the administrator creates in the UI.
 - An optional admin password for the web UI.
 - One Docker image (Go server, web assets, MEGAcmd) and a `docker-compose.yml`.
-
-### v2
-
 - [Downloads](downloads.md): fetch a work's MEGA links with `mega-get` into
   `DLTREE_DOWNLOADS_DIR`, under a folder template, choosing files in the work
   drawer or many works at once from the Works list. `.par2` recovery files
@@ -75,7 +72,7 @@ browser (React SPA)        Kikoto (dltree source)
   Work Index API) keep a consistent snapshot while an import writes.
 - The standard library `net/http` with Go 1.22+ routing patterns. No web
   framework.
-- `log/slog` text logs to stdout. No log files in v1.
+- `log/slog` text logs to stdout. There are no log files.
 - The web UI is a Vite build that the server serves from `DLTREE_STATIC_DIR`
   with an SPA fallback.
 
@@ -101,12 +98,12 @@ backend/
     downloads/           download queue: requests, scheduler, folder template, disk space
     workindex/           /work-index/v1 handler
     httpapi/             server composition, middleware, admin handlers
-    archtest/            test that enforces the dependency direction below
+    archtest/            tests that enforce the dependency direction below and what only one place may use
 frontend/                React + TypeScript + Vite + Tailwind SPA
 docs/design/             these design documents
-scripts/                 sensitive-data check and its tests
+scripts/                 sensitive-data, doc link, and commit format checks, and their tests
 .github/workflows/       continuous integration and releases
-.githooks/               optional pre-commit hook
+.githooks/               optional pre-commit and commit-msg hooks
 Dockerfile, docker-compose.yml, Makefile, VERSION
 ```
 

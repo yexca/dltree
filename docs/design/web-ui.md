@@ -297,6 +297,9 @@ frontend/src/
 
 - `lib/api.ts` holds typed functions for every route in the Admin API and the
   response types; pages never call `fetch` directly.
+- Imports point down, `pages -> features -> components -> lib`, and lint refuses
+  the other way. `app/` composes the pages; features and pages use only its
+  router, session, and job hooks.
 - Page data loads with `useQuery`; a page that reloads on a timer adds
   `useInterval`, and one that follows a value the shell already polls reloads
   with `useOnChange`. A poll whose next wait depends on the answer (the active
@@ -315,5 +318,5 @@ frontend/src/
   `/work-index` to `127.0.0.1:7648`, keeping the browser's `Host` for the
   server's [host and origin checks](overview.md#security-model).
   `VITE_MOCK=1` turns on a dev-only mock of the Admin API (a Vite plugin with
-  synthetic data) so the UI can be built before the server lands; the mock
-  never ships in the build.
+  synthetic data), so the UI runs without the server; the mock never ships in
+  the build.

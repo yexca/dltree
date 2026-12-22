@@ -9,9 +9,9 @@
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "lint": "oxlint src mock --deny-warnings",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\" \"mock/**/*.ts\" \"*.{ts,cjs}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\" \"mock/**/*.ts\" \"*.{ts,cjs}\"",
+    "lint": "oxlint src mock --deny-warnings --report-unused-disable-directives",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\" \"mock/**/*.ts\" \"*.{ts,cjs,mjs}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\" \"mock/**/*.ts\" \"*.{ts,cjs,mjs}\"",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

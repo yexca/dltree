@@ -185,7 +185,7 @@ test("refuses real data by name and by content, without printing it", () => {
 });
 
 test("the hook refuses a commit with real data and lets others through", () => {
-  const commit = () => run("git", ["-c", `core.hooksPath=${hooks}`, "commit", "-m", "Example"]);
+  const commit = () => run("git", ["-c", `core.hooksPath=${hooks}`, "commit", "-m", "test(example): add notes"]);
   write({ "notes.txt": bytes("PK\x03\x04rest") });
   const bad = commit();
   assert.notEqual(bad.status, 0);
