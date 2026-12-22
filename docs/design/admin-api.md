@@ -311,6 +311,7 @@ finished.
 
 `status`: `queued`, `running`, `completed`, `failed`. `progress.phase`:
 `reading`, `applying`, `removing`, `finishing`; `total` may be `null`.
+`reading` and `applying` each count the rows from the start.
 `importId` is `null` until the import row exists (it comes from the first
 progress report). `progress` is `null` until the first report. `error` is
 `{ "code", "message" }` or `null`; a failed import job carries the import's

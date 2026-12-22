@@ -271,14 +271,20 @@ it takes a new revision by inserting a completed `imports` row (source name
    `failed`, and the lock is released after that.
    The first progress report (phase `reading`) carries the new import id.
 3. Make a temporary directory, `dltree-import-*` in `DLTREE_CACHE_DIR`, for the
-   parts of a large workbook that are unzipped to disk (at most 2 GiB); it is
-   deleted when the import ends. Open the source and check its headers or
-   schema. Failure ends the import as
-   `failed` with `unreadable_file` or `missing_columns`.
-4. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
-   active works first (`active_before`). For each source row:
-   - Parse and normalize; write row errors to `import_errors` (at most 50,000
-     per import; later errors are only counted).
+   parts of a large workbook that are unzipped to disk (at most 2 GiB) and the
+   rows of step 4; it is deleted when the import ends. Open the source and
+   check its headers or schema. Failure ends the import as `failed` with
+   `unreadable_file` or `missing_columns`.
+4. Read every source row, parse and normalize it, and write the result to a
+   file in the temporary directory. No transaction is open meanwhile, so other
+   writers do not wait while a large workbook is parsed. The file keeps the
+   rows out of memory, where those of a large workbook would take hundreds of
+   megabytes. A source with no data rows fails with `empty_source` under full
+   sync.
+5. One write transaction (`BEGIN IMMEDIATE`) for everything below. Count the
+   active works first (`active_before`). For each row read:
+   - Write its row errors to `import_errors` (at most 50,000 per import; later
+     errors are only counted).
    - New code: insert, with `first_import_id`, `last_import_id`, and
      `changed_revision` set to this import. Bucket: inserted.
    - Known code: always set `last_import_id` and `source_row`. If
@@ -299,30 +305,31 @@ it takes a new revision by inserting a completed `imports` row (source name
      `work_type_raw`, so neither rewriting counts by itself. `sale_date` is
      compared as stored, so one unparsed text replaced by another counts,
      although the API sends `null` for both.
-   - Report progress every 500 rows and check for cancellation. `Total` is
-     the row count a legacy database reports, or for a workbook the last row
-     of the sheet's `<dimension>` minus the header; `0` when the workbook has
-     none (files written by excelize carry only `A1`).
-     An unknown `Total` stays `0` until the last report of the phase, which
-     carries the final row count as both `Done` and `Total`.
    - An inserted work with a non-empty link set counts as a link set change.
-5. Full sync (on by default): the works to remove are the active ones whose
+6. Full sync (on by default): the works to remove are the active ones whose
    `last_import_id` is not this import. If there are any, and
    `allow_large_removal` is off, and `removed * 100 > threshold * active_before`,
    roll back and fail with `large_removal` and the message
    `would remove N of M works (P%)`, where `P` is `N * 100 / M` rounded down.
-   A source with no data rows always fails with `empty_source` under full
-   sync. Otherwise soft-delete them and set `changed_revision`. A removed
-   work's links stay active, so a later restore with the same links is not a
-   link set change. A restore clears `deleted_at`.
-6. Finish inside the same transaction: set `status = completed`, the counts,
+   Otherwise soft-delete them and set `changed_revision`. A removed work's
+   links stay active, so a later restore with the same links is not a link set
+   change. A restore clears `deleted_at`.
+7. Finish inside the same transaction: set `status = completed`, the counts,
    `index_changed` (works whose `changed_revision` is this import), and
    `finished_at`. Commit. The commit of a large import takes seconds (it
    writes the transaction to the WAL and checkpoints it), so `finished_at` is
    set again right after it, best effort. An import whose row is no longer
    `running` fails here instead and changes nothing.
-7. Any error after step 2: roll back, then set `status = failed`, `error_code`,
+8. Any error after step 2: roll back, then set `status = failed`, `error_code`,
    `message`, `finished_at`, with counts left at zero.
+
+Steps 4 and 5 (phases `reading` and `applying`) report progress every 500 rows
+and check for cancellation. While reading, `Total` is the row count a legacy
+database reports, or for a workbook the last row of the sheet's `<dimension>`
+minus the header; `0` when the workbook has none (files written by excelize
+carry only `A1`). An unknown `Total` stays `0` until the last report of the
+phase, which carries the final row count as both `Done` and `Total`. While
+applying, `Total` is that final count.
 
 Error codes on `imports.error_code`: `unreadable_file`, `missing_columns`,
 `empty_source`, `large_removal`, `canceled`, `interrupted`, `internal`.

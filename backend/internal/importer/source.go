@@ -33,7 +33,8 @@ type workFields struct {
 	MP3SizeBytes     sql.NullInt64
 }
 
-// sourceRow is one non-empty data row, already normalized.
+// sourceRow is one non-empty data row, already normalized. It passes through
+// a rowSpool, which keeps only exported fields, here and in what it holds.
 type sourceRow struct {
 	// Row is the number used in row errors (worksheet row, or legacy works.id).
 	Row int

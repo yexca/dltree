@@ -32,7 +32,7 @@ func TestImportProcess(t *testing.T) {
 	opts.TempDir = os.Getenv("DLTREE_TEST_IMPORT_TEMP")
 	stopped := false
 	_, err = Run(context.Background(), db, os.Getenv("DLTREE_TEST_IMPORT_FILE"), opts, func(p Progress) {
-		if !stopped && string(p.Phase) == os.Getenv("DLTREE_TEST_IMPORT_PHASE") && (p.Done > 0 || p.Phase == PhaseReading) {
+		if !stopped && string(p.Phase) == os.Getenv("DLTREE_TEST_IMPORT_PHASE") && p.Done > 0 {
 			stopped = true
 			os.Stdout.WriteString("stopped\n")
 			io.Copy(io.Discard, os.Stdin)

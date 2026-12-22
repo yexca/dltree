@@ -44,7 +44,8 @@ type syncer struct {
 	stmts                               []*sql.Stmt
 }
 
-func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
+// apply writes the rows, and with full sync the removals, in one transaction.
+func (r *importRun) apply(ctx context.Context, rows *rowSpool) (Stats, error) {
 	tx, err := r.db.Write.BeginTx(ctx, nil)
 	if err != nil {
 		return Stats{}, fmt.Errorf("begin: %w", err)
@@ -64,41 +65,29 @@ func (r *importRun) apply(ctx context.Context, src source) (Stats, error) {
 		return Stats{}, err
 	}
 
-	total := src.Total()
-	done := 0
+	total := rows.count
 	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Total: total})
-	for {
-		row, ok, err := src.Next()
-		if err != nil {
-			return Stats{}, err
-		}
-		if !ok {
-			break
-		}
+	done := 0
+	err = rows.each(func(row sourceRow) error {
 		if err := s.applyRow(row); err != nil {
-			return Stats{}, err
+			return err
 		}
 		done++
-		if done%progressEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return Stats{}, err
-			}
-			p := Progress{ImportID: r.id, Phase: PhaseApplying, Done: done}
-			if total > 0 { // an unknown total stays 0 until the rows run out
-				p.Total = max(total, done)
-			}
-			r.progress(p)
+		if done%progressEvery != 0 || done == total {
+			return nil
 		}
+		r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: done, Total: total})
+		return ctx.Err()
+	})
+	if err != nil {
+		return Stats{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Stats{}, err
 	}
-	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: done, Total: done})
+	r.progress(Progress{ImportID: r.id, Phase: PhaseApplying, Done: total, Total: total})
 
 	if r.opts.FullSync {
-		if s.stats.TotalRows == 0 {
-			return Stats{}, &importFailure{Code: codeEmptySource, Message: "the source has no data rows"}
-		}
 		r.progress(Progress{ImportID: r.id, Phase: PhaseRemoving})
 		if err := s.removeUnlisted(activeBefore, r.threshold, r.opts.AllowLargeRemoval); err != nil {
 			return Stats{}, err

@@ -151,8 +151,8 @@ services:
 - `./config` holds the database and, under `mega/`, the MEGAcmd session, which
   gives access to the MEGA account without the password. Protect it like a
   credential.
-- `./cache` holds uploads and the temporary files of a running import: up to
-  2 GiB of unzipped workbook. One DLTree uses it at a time.
+- `./cache` holds uploads and the temporary files of a running import: the
+  unzipped workbook, up to 2 GiB, and its rows. One DLTree uses it at a time.
 - On Docker Desktop for Windows, a bind mount from a Windows folder is far
   slower than a named volume: a 100,000-row import takes about 15 seconds on a
   named volume and over two minutes on the bind mount. There, use named volumes

@@ -19,7 +19,7 @@ section a change needs; the table at the end lists them.
 ## Writes and Data
 
 - All writes go through `store.DB.Write` (one connection). An import holds it
-  for up to a minute: request paths never wait on a write they can skip, and
+  while it applies its rows, up to a minute on a slow disk: request paths never wait on a write they can skip, and
   best-effort writes (session refresh, token `last_used_at`) run with a short
   timeout off the request path. A background write that must not be lost begins
   with `store.DB.BeginWrite`, which also waits for an import in another process.

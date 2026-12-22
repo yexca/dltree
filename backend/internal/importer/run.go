@@ -209,16 +209,66 @@ func (r *importRun) execute(ctx context.Context) (res Result) {
 	}
 	defer os.RemoveAll(r.tempDir)
 	r.progress(Progress{ImportID: r.id, Phase: PhaseReading})
-	src, err := r.open(ctx)
+	rows, err := newRowSpool(r.tempDir)
 	if err != nil {
 		return r.fail(ctx, err)
 	}
-	defer src.Close()
-	stats, err := r.apply(ctx, src)
+	defer rows.Close()
+	if err := r.read(ctx, rows); err != nil {
+		return r.fail(ctx, err)
+	}
+	stats, err := r.apply(ctx, rows)
 	if err != nil {
 		return r.fail(ctx, err)
 	}
 	return Result{ImportID: r.id, Status: "completed", Stats: stats}
+}
+
+// read adds every row of the source, normalized, to rows. All of it happens
+// before the write transaction, so a large workbook, which takes seconds to
+// parse, keeps no other writer waiting.
+func (r *importRun) read(ctx context.Context, rows *rowSpool) error {
+	src, err := r.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	total := src.Total()
+	report := func() {
+		p := Progress{ImportID: r.id, Phase: PhaseReading, Done: rows.count}
+		if total > 0 { // an unknown total stays 0 until the rows run out
+			p.Total = max(total, rows.count)
+		}
+		r.progress(p)
+	}
+	for {
+		row, ok, err := src.Next()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		if err := rows.add(row); err != nil {
+			return err
+		}
+		if rows.count%progressEvery == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			report()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.opts.FullSync && rows.count == 0 {
+		return &importFailure{Code: codeEmptySource, Message: "the source has no data rows"}
+	}
+	total = rows.count
+	report()
+	return nil
 }
 
 func (r *importRun) open(ctx context.Context) (source, error) {

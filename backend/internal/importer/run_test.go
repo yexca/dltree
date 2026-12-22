@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -611,82 +612,137 @@ func TestVoiceActorsRewrittenOnlyOnChange(t *testing.T) {
 	}
 }
 
-func TestProgressUnknownTotal(t *testing.T) {
-	db := openTestDB(t)
-	path := writeLargeWorkbook(t, 1200) // excelize writes no usable <dimension>
-
-	type report struct{ Done, Total int }
-	var applying []report
-	res, err := Run(context.Background(), db, path, fullSync(), func(p Progress) {
-		if p.Phase == PhaseApplying {
-			applying = append(applying, report{p.Done, p.Total})
-		}
+// progressOf runs an import of path that must complete and returns the Done
+// and Total of its reports in each phase.
+func progressOf(t *testing.T, path string) map[Phase][][2]int {
+	t.Helper()
+	got := map[Phase][][2]int{}
+	var ids []int64
+	res, err := Run(context.Background(), openTestDB(t), path, fullSync(), func(p Progress) {
+		got[p.Phase] = append(got[p.Phase], [2]int{p.Done, p.Total})
+		ids = append(ids, p.ImportID)
 	})
 	if err != nil || res.Status != "completed" {
 		t.Fatalf("run: %v %+v", err, res)
 	}
-	want := []report{{0, 0}, {500, 0}, {1000, 0}, {1200, 1200}}
-	if !reflect.DeepEqual(applying, want) {
-		t.Fatalf("applying reports = %v, want %v", applying, want)
+	for _, id := range ids {
+		if id != res.ImportID {
+			t.Fatalf("report for import %d, want %d", id, res.ImportID)
+		}
+	}
+	return got
+}
+
+func TestProgress(t *testing.T) {
+	path := writeLargeWorkbook(t, 1200) // excelize writes no usable <dimension>
+	want := map[Phase][][2]int{
+		// The first report comes before the file is open.
+		PhaseReading:   {{0, 0}, {500, 0}, {1000, 0}, {1200, 1200}},
+		PhaseApplying:  {{0, 1200}, {500, 1200}, {1000, 1200}, {1200, 1200}},
+		PhaseRemoving:  {{0, 0}},
+		PhaseFinishing: {{0, 0}},
+	}
+	if got := progressOf(t, path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("unknown total: %v, want %v", got, want)
+	}
+	setDimension(t, path, "A1:K1201")
+	want[PhaseReading] = [][2]int{{0, 0}, {500, 1200}, {1000, 1200}, {1200, 1200}}
+	if got := progressOf(t, path); !reflect.DeepEqual(got, want) {
+		t.Fatalf("known total: %v, want %v", got, want)
 	}
 }
 
-func TestProgressAndCancel(t *testing.T) {
-	db := openTestDB(t)
+func TestCancel(t *testing.T) {
 	path := writeLargeWorkbook(t, 1200)
-	setDimension(t, path, "A1:K1201")
+	for _, phase := range []Phase{PhaseReading, PhaseApplying} {
+		t.Run(string(phase), func(t *testing.T) {
+			db := openTestDB(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var last Progress
+			res, err := Run(ctx, db, path, fullSync(), func(p Progress) {
+				last = p
+				if p.Phase == phase && p.Done == 500 {
+					cancel()
+				}
+			})
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if res.Status != "failed" || res.ErrorCode != "canceled" {
+				t.Fatalf("result = %+v", res)
+			}
+			if last.Phase != phase || last.Done != 500 {
+				t.Fatalf("went on to %+v", last)
+			}
+			assertImportRow(t, db, res.ImportID, "failed", "canceled")
+			if n := countRows(t, db, `SELECT COUNT(*) FROM works`); n != 0 {
+				t.Fatalf("canceled import kept %d works", n)
+			}
+			// The lock is released: the next import runs.
+			mustImport(t, db, path, fullSync())
+		})
+	}
+}
 
-	var reports []Progress
-	res, err := Run(context.Background(), db, path, fullSync(), func(p Progress) { reports = append(reports, p) })
+// Reading a large workbook takes seconds, and other writers must not wait for
+// it.
+func TestReadingLeavesTheWriterFree(t *testing.T) {
+	db := openTestDB(t)
+	writes := 0
+	res, err := Run(context.Background(), db, writeLargeWorkbook(t, 1200), fullSync(), func(p Progress) {
+		if p.Phase != PhaseReading || p.Done == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := db.Write.ExecContext(ctx, `INSERT INTO settings(key, value, updated_at) VALUES (?, '', '')`, itoa(p.Done)); err != nil {
+			t.Errorf("write after %d rows: %v", p.Done, err)
+		}
+		writes++
+	})
 	if err != nil || res.Status != "completed" {
 		t.Fatalf("run: %v %+v", err, res)
 	}
-	if reports[0].ImportID != res.ImportID || reports[0].Phase != PhaseReading {
-		t.Fatalf("first report = %+v", reports[0])
+	if writes != 3 {
+		t.Fatalf("%d writes while reading, want 3", writes)
 	}
-	var applying []int
-	phases := map[Phase]bool{}
-	for _, p := range reports {
-		phases[p.Phase] = true
-		if p.ImportID != res.ImportID {
-			t.Fatalf("report without import id: %+v", p)
-		}
-		if p.Phase == PhaseApplying {
-			applying = append(applying, p.Done)
-			if p.Total != 1200 {
-				t.Fatalf("total = %d", p.Total)
-			}
-		}
-	}
-	if want := []int{0, 500, 1000, 1200}; !reflect.DeepEqual(applying, want) {
-		t.Fatalf("applying done = %v", applying)
-	}
-	for _, ph := range []Phase{PhaseReading, PhaseApplying, PhaseRemoving, PhaseFinishing} {
-		if !phases[ph] {
-			t.Errorf("no %s report", ph)
-		}
+}
+
+func TestRowSpoolKeepsRows(t *testing.T) {
+	text := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+	full := normalizeRow(7, rawFields{
+		Code: "RJ01000001", Tags: "Example tag", Links: linksJSON("RJ01000001", 3), SaleDate: "not a date",
+		VoiceActors: "Name A", Title: "Example title", Note: "Example note", WorkType: "Voice",
+		Circle: "Example circle", ArchiveSize: "1.5 GB", MP3Size: "bad",
+	}, true, false)
+	full.SourceRow = sql.NullInt64{Int64: 7, Valid: true}
+	full.DownloadedAt = text("2026-01-01T00:00:00Z")
+	full.Fields.WorkTypeRaw = text("")
+	want := []sourceRow{
+		full,
+		normalizeRow(8, rawFields{Title: "no code"}, true, false),
+		normalizeRow(9, rawFields{Code: "RJ01000002", Links: "not JSON"}, true, false),
+		normalizeRow(10, rawFields{Code: "RJ01000003"}, true, false),
 	}
 
-	db2 := openTestDB(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	res, err = Run(ctx, db2, path, fullSync(), func(p Progress) {
-		if p.Phase == PhaseApplying && p.Done == 500 {
-			cancel()
-		}
-	})
+	spool, err := newRowSpool(t.TempDir())
 	if err != nil {
-		t.Fatalf("run: %v", err)
+		t.Fatal(err)
 	}
-	if res.Status != "failed" || res.ErrorCode != "canceled" {
-		t.Fatalf("result = %+v", res)
+	defer spool.Close()
+	for _, row := range want {
+		if err := spool.add(row); err != nil {
+			t.Fatal(err)
+		}
 	}
-	assertImportRow(t, db2, res.ImportID, "failed", "canceled")
-	if n := countRows(t, db2, `SELECT COUNT(*) FROM works`); n != 0 {
-		t.Fatalf("canceled import kept %d works", n)
+	var got []sourceRow
+	if err := spool.each(func(row sourceRow) error { got = append(got, row); return nil }); err != nil {
+		t.Fatal(err)
 	}
-	// The lock is released: the next import runs.
-	mustImport(t, db2, path, fullSync())
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows changed:\n%+v\nwant\n%+v", got, want)
+	}
 }
 
 func TestWorksheetLastRow(t *testing.T) {
