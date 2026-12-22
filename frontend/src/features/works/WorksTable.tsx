@@ -18,7 +18,8 @@ import { useNow } from "@/lib/hooks";
 const col = {
   code: "hidden @md:table-cell",
   type: "hidden @2xl:table-cell",
-  saleDate: "hidden @3xl:table-cell",
+  /** Not beside the drawer, which shows the date too: the title needs the room. */
+  saleDate: "hidden @4xl:table-cell",
   /** Below this width the size cell shows the file state on a second line. */
   files: "hidden @xl:table-cell",
   updated: "hidden @5xl:table-cell",

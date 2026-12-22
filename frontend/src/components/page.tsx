@@ -23,7 +23,7 @@ export function PageHeader({
   );
 }
 
-/** One centered column, 56rem at most: every page except Works. */
+/** One centered column, 80rem at most: every page, so its edges stay put from one page to the next. */
 export function PageColumn({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("mx-auto w-full max-w-4xl", className)}>{children}</div>;
+  return <div className={cn("mx-auto w-full max-w-7xl", className)}>{children}</div>;
 }

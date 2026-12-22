@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useActiveJob } from "@/app/jobs";
 import { navigate, useSearch } from "@/app/router";
 import { EmptyState, ErrorCard } from "@/components/feedback";
-import { PageHeader } from "@/components/page";
+import { PageColumn, PageHeader } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { IconButton } from "@/components/ui/icon-button";
@@ -216,7 +216,7 @@ export function WorksPage() {
   ) : null;
 
   return (
-    <div className="flex min-w-0 gap-4">
+    <PageColumn className="flex min-w-0 gap-4">
       <div className="min-w-0 flex-1">
         <PageHeader title={t("works.title")} />
         <div className="flex flex-wrap items-center gap-2">
@@ -461,6 +461,6 @@ export function WorksPage() {
           }}
         />
       ) : null}
-    </div>
+    </PageColumn>
   );
 }
