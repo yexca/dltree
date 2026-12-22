@@ -34,6 +34,9 @@ type Options struct {
 	UploadsDir     string
 	UploadMaxBytes int64
 	CookieSecure   bool
+	// AllowedHosts are the lower-case host names /api/ answers under while no
+	// password is configured, beside localhost and IP addresses.
+	AllowedHosts []string
 	// EnvIndexToken reports whether DLTREE_INDEX_TOKEN is set.
 	EnvIndexToken bool
 	Version       string
@@ -86,7 +89,7 @@ func New(opts Options) http.Handler {
 	})
 
 	root := http.NewServeMux()
-	root.Handle("/api/", s.csrfGuard(s.requireSession(api)))
+	root.Handle("/api/", s.hostGuard(s.csrfGuard(s.requireSession(api))))
 	if opts.WorkIndex != nil {
 		root.Handle("/work-index/v1/", opts.WorkIndex)
 		// The exact path too: without it ServeMux redirects to the trailing

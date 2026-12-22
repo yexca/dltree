@@ -136,6 +136,7 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       DLTREE_ADMIN_PASSWORD: ${DLTREE_ADMIN_PASSWORD:-}
+      DLTREE_ALLOWED_HOSTS: ${DLTREE_ALLOWED_HOSTS:-}
       DLTREE_INDEX_TOKEN: ${DLTREE_INDEX_TOKEN:-}
       DLTREE_UPLOAD_MAX_MB: ${DLTREE_UPLOAD_MAX_MB:-512}
     volumes:
@@ -165,7 +166,27 @@ services:
   are written as root.
 - `.env.example` lists the variables above with comments.
 
+### Opening The Web UI By Name
+
+`http://localhost:7648` and any IP address work as they are. Under a DNS name
+(a LAN name such as `nas.example`, or a reverse proxy's name) the page loads,
+but every request it makes is refused with `403 host_not_allowed` until one of
+these is set:
+
+- `DLTREE_ADMIN_PASSWORD`, which allows every name. Prefer it whenever anyone
+  else can reach the port.
+- `DLTREE_ALLOWED_HOSTS=nas.example`, for a setup that stays without a password,
+  for example behind a reverse proxy that signs users in itself. Separate
+  several names with commas.
+
+A reverse proxy must forward the browser's `Host` header unchanged, because
+writes also compare it with `Origin`. `X-Forwarded-Host` is not read. The
+[Security Model](overview.md#security-model) gives the reason for the check.
+
 ### Reaching DLTree From Kikoto
+
+The Work Index API answers under any host name, so neither variable above is
+needed for the name in Kikoto's base URL.
 
 - Same host, both in Docker: put both services on one network (an external
   network both compose files join) and set Kikoto's base URL to

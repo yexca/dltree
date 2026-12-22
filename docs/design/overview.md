@@ -126,6 +126,7 @@ Every setting is an environment variable. The defaults suit the container.
 | `DLTREE_DB_PATH` | `$DLTREE_CONFIG_DIR/dltree.db` | SQLite database. |
 | `DLTREE_STATIC_DIR` | `/app/static` | Built web assets. Empty disables the UI. |
 | `DLTREE_ADMIN_PASSWORD` | empty | When set, the web UI and `/api/*` need a sign-in. |
+| `DLTREE_ALLOWED_HOSTS` | empty | Host names, separated by commas, that open the web UI while no password is set, beside `localhost` and IP addresses; see [Security Model](#security-model). Each is a bare name (`nas.example`): a scheme, port, path, or wildcard stops the start. |
 | `DLTREE_INDEX_TOKEN` | empty | An extra Work Index token from the environment, beside the ones created in the UI. |
 | `DLTREE_UPLOAD_MAX_MB` | `512` | Largest accepted upload. |
 | `DLTREE_MEGACMD_DIR` | empty | Directory that holds the `mega-*` commands; empty searches `PATH`. |
@@ -145,6 +146,17 @@ and points the directories (downloads included) under `./.dev/`.
   `DLTREE_ADMIN_PASSWORD` it is open, and the compose file publishes the port
   on `127.0.0.1` only. Kikoto reaches DLTree over a shared Docker network or the
   LAN.
+- While no password is set, `/api/*` answers, reads included, only when the
+  request's `Host` is `localhost`, a name under `.localhost`, an IP address, or
+  a name in `DLTREE_ALLOWED_HOSTS`, on any port. Any other name is
+  `403 host_not_allowed`, so **opening the web UI by a DNS name, such as a LAN
+  name or a reverse proxy's, needs a password or an entry in
+  `DLTREE_ALLOWED_HOSTS`**. This blocks DNS rebinding: a web page whose own name
+  is made to resolve to DLTree's address is same-origin with it, so it passes
+  the origin check below and can read the answers, but it cannot hide its name.
+  With a password the check is off, because such a page has no session cookie.
+  The Work Index API, `/healthz`, and the static files answer under any name;
+  Kikoto uses whatever name reaches DLTree.
 - Every mutating `/api/*` request (any method but `GET`, `HEAD`, `OPTIONS`) must
   carry `X-DLTree-Request: 1`, and when an `Origin` header is present it must
   match the request host. This blocks cross-site form posts even with no
