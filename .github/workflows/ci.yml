@@ -1,0 +1,91 @@
+# The checks of the Validation table in AGENTS.md. Read-only: it has no
+# secrets, publishes no image, and deploys nothing. The choices behind it are in
+# docs/design/deployment.md#continuous-integration.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sensitive-data:
+    name: Sensitive data
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the check reads every commit
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: make sensitive-check
+      - run: make sensitive-check-history
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: make backend-check
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make frontend-install
+      - run: make frontend-check
+      - run: make frontend-build
+
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE_CACHE: /tmp/image-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Caches the layers of the final image, above all the MEGAcmd install. The
+      # week in the key brings in new Debian and MEGAcmd packages.
+      - id: week
+        run: echo "week=$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.IMAGE_CACHE }}
+          key: image-${{ runner.os }}-${{ steps.week.outputs.week }}-${{ hashFiles('Dockerfile') }}
+      # Docker's default builder cannot export a cache directory.
+      - run: docker buildx create --name ci --driver docker-container
+      - run: make smoke
+        env:
+          BUILDX_BUILDER: ci
+          DOCKER_BUILD_FLAGS: >-
+            --load
+            --cache-from type=local,src=${{ env.IMAGE_CACHE }}
+            --cache-to type=local,dest=${{ env.IMAGE_CACHE }}
