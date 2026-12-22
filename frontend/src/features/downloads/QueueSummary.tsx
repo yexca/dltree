@@ -5,36 +5,24 @@ import { Link } from "@/app/router";
 import { ErrorCard, Notice } from "@/components/feedback";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePauseReasonText } from "@/features/downloads/labels";
+import { usePauseNotice } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
-import type { PauseReason, QueueStatus } from "@/lib/api";
+import { autoPauseReason } from "@/features/downloads/state";
+import type { QueueStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatBytes, formatNumber } from "@/lib/format";
 import { locale } from "@/lib/i18n";
 
-/** The reasons the queue pauses for by itself: each needs something fixed before Resume helps. */
-type AutoPauseReason = Exclude<PauseReason, "manual">;
-
-export function autoPauseReason(status: QueueStatus | null): AutoPauseReason | null {
-  if (!status?.available || !status.paused || !status.pauseReason || status.pauseReason === "manual") return null;
-  return status.pauseReason;
-}
-
 /** Why the queue cannot move by itself, and where to fix it. Resume stays in the page header. */
 export function QueueNotice() {
   const { t } = useTranslation();
-  const reasonText = usePauseReasonText();
+  const pauseNotice = usePauseNotice();
   const { status } = useQueue();
   if (status && !status.available)
     return <Notice tone="error">{status.message ?? t("errors.downloads_unavailable")}</Notice>;
   const reason = autoPauseReason(status);
   if (!reason) return null;
-  const fix = {
-    disk_space: { href: "/settings", label: t("downloads.pauseAction.disk_space") },
-    mega_quota: null,
-    mega_unavailable: { href: "/mega", label: t("downloads.pauseAction.mega_unavailable") },
-    mega_signed_out: { href: "/mega", label: t("downloads.pauseAction.mega_signed_out") },
-  }[reason];
+  const { title, help, fix } = pauseNotice(reason);
   return (
     <Notice
       tone="warning"
@@ -46,8 +34,7 @@ export function QueueNotice() {
         ) : null
       }
     >
-      <span className="font-medium">{t("downloads.pausedNotice", { reason: reasonText(reason) })}</span>{" "}
-      <span>{t(`downloads.pauseHelp.${reason}`)}</span>
+      <span className="font-medium">{title}</span> <span>{help}</span>
     </Notice>
   );
 }

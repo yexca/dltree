@@ -11,7 +11,8 @@ import { DownloadHistory } from "@/features/downloads/DownloadHistory";
 import { FailedDownloads } from "@/features/downloads/FailedDownloads";
 import { QueueStateBadge } from "@/features/downloads/labels";
 import { useQueue } from "@/features/downloads/queue";
-import { autoPauseReason, QueueNotice, QueueSummary } from "@/features/downloads/QueueSummary";
+import { QueueNotice, QueueSummary } from "@/features/downloads/QueueSummary";
+import { autoPauseReason } from "@/features/downloads/state";
 import { api } from "@/lib/api";
 import { useErrorText } from "@/lib/errorText";
 

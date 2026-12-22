@@ -1,10 +1,21 @@
-import type { DownloadCounts, DownloadStatus, QueueStatus } from "@/lib/api";
+import type { DownloadCounts, DownloadStatus, PauseReason, QueueStatus } from "@/lib/api";
 
 type QueueActivity = Pick<QueueStatus, "paused" | "running">;
 
 /** True while the queue is paused and its last running items have finished, so nothing moves. */
 export function queueHeld(queue: QueueActivity | null): boolean {
   return queue !== null && queue.paused && queue.running === 0;
+}
+
+/** The reasons the queue pauses for by itself: each needs something fixed before Resume helps. */
+export type AutoPauseReason = Exclude<PauseReason, "manual">;
+
+/** Why an available queue stopped by itself, or null. */
+export function autoPauseReason(
+  queue: Pick<QueueStatus, "available" | "paused" | "pauseReason"> | null,
+): AutoPauseReason | null {
+  if (!queue?.available || !queue.paused || !queue.pauseReason || queue.pauseReason === "manual") return null;
+  return queue.pauseReason;
 }
 
 /**

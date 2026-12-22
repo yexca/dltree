@@ -85,24 +85,42 @@ to `/sign-in` and back to the page afterwards.
 
 ### Overview
 
-- A row of four stat tiles: Active works, Removed works, Files (count and total
-  size), Index revision (with "updated" relative time).
-- Last import card: file name, relative time, status badge, the counts that
+- Attention list first: what will not get better without the administrator, one
+  line each with its explanation and a link to the page that deals with it.
+  In this order:
+  1. Downloads unavailable, with the queue status `message`.
+  2. The queue paused by itself, with the reason, what to do before Resume, and
+     the link the [Downloads](#downloads) notice gives (Downloads for the
+     transfer quota).
+  3. A MEGAcmd problem (`message` in MegaStatus), unless the queue is paused
+     with `mega_unavailable`.
+  4. The last import failed, with its reason.
+  5. Failed downloads a retry can still help: the `total` of `view=unresolved`.
+  6. Row errors of the last import, when it completed.
+
+  A pause by hand is a choice and public links need no MEGA account, so neither
+  a manual pause nor a signed-out MEGA is listed. With nothing to list, one line
+  says "Nothing needs attention", once every source has answered; items show as
+  they become known. A source that fails shows "Some checks failed" with Retry.
+- Three stat tiles: Works (active, with the removed count when not zero), Files
+  (count and total size), Downloaded (out of all files that are not `.par2`
+  files).
+- Downloads card: the queue state (Running, Paused with its reason, Idle,
+  Unavailable) and the running and queued item counts, live from the shell's
+  queue poll, and a link to `/downloads`.
+- Last import card: file name, status badge, relative time, the counts that
   are not zero (inserted, updated, restored, removed, errors), a link to its
   detail. Empty state: "No imports yet" and a primary "Import a workbook"
   button to `/imports`.
 - MEGA card: a status badge (Signed in as …, Signed out, MEGAcmd missing) and a
-  link to `/mega`. Loads `GET /api/mega/status` on its own, so a slow MEGAcmd
+  link to `/mega`. `GET /api/mega/status` loads on its own, so a slow MEGAcmd
   never holds the page.
-- Downloads card: the queue state (Running, Paused with its reason, Idle,
-  Unavailable) and the running and queued item counts, live from the shell's
-  queue poll; downloaded files out of all files that are not `.par2` files;
-  and a link to `/downloads`.
 - Work Index card: the base URL to give Kikoto (`window.location.origin`) with
-  a copy button, and access state: Open, or "Token required (n tokens)", linking
-  to Settings.
-- `GET /api/overview` loads again when the shell's polls show that an import
-  started or finished, or that the running or queued item count changed.
+  a copy button, access state (Open, or "Token required (n tokens)"), the index
+  revision with its relative time, and a link to Settings.
+- `GET /api/overview` and the failed downloads load again when the shell's polls
+  show that an import started or finished, or that the running or queued item
+  count changed.
 
 ### Works
 

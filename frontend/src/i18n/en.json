@@ -58,11 +58,29 @@
   },
   "overview": {
     "title": "Overview",
-    "activeWorks": "Active works",
-    "removedWorks": "Removed works",
+    "attention": {
+      "title": "Needs attention",
+      "clear": "Nothing needs attention",
+      "unchecked": "Some checks failed",
+      "unavailable": "Downloads are unavailable.",
+      "paused": "Downloads are paused: {{reason}}.",
+      "importFailed": "The last import failed.",
+      "failedDownloads_one": "{{formatted}} download failed.",
+      "failedDownloads_other": "{{formatted}} downloads failed.",
+      "rowErrors_one": "The last import has {{formatted}} row error.",
+      "rowErrors_other": "The last import has {{formatted}} row errors.",
+      "openDownloads": "Open Downloads",
+      "viewImport": "View import",
+      "viewErrors": "View errors"
+    },
+    "works": "Works",
+    "removed": "{{formatted}} removed",
     "files": "Files",
-    "revision": "Index revision",
-    "updated": "Updated {{time}}",
+    "downloaded": "Downloaded",
+    "ofFiles_one": "of {{formatted}} file",
+    "ofFiles_other": "of {{formatted}} files",
+    "revision": "Revision {{revision}}",
+    "revisionUpdated": "Revision {{revision}}, updated {{time}}",
     "lastImport": "Last import",
     "details": "Details",
     "noImports": "No imports yet",
@@ -75,8 +93,7 @@
     "tokenRequired_one": "Token required ({{count}} token)",
     "tokenRequired_other": "Token required ({{count}} tokens)",
     "downloads": "Downloads",
-    "downloadsCounts": "{{running}} running · {{queued}} queued",
-    "downloadedFiles": "{{done}} of {{total}} files downloaded"
+    "downloadsCounts": "{{running}} running · {{queued}} queued"
   },
   "works": {
     "title": "Works",

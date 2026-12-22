@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
+import type { AutoPauseReason } from "@/features/downloads/state";
 import type { DownloadStatus, PauseReason, QueueStatus } from "@/lib/api";
 
 export type QueueState = "unavailable" | "paused" | "running" | "idle";
@@ -33,6 +34,22 @@ export function usePauseReasonText() {
         return null;
     }
   };
+}
+
+/** What an automatic pause says: the reason, what to do before Resume, and where, when that is another page. */
+export function usePauseNotice() {
+  const { t } = useTranslation();
+  const reasonText = usePauseReasonText();
+  return (reason: AutoPauseReason) => ({
+    title: t("downloads.pausedNotice", { reason: reasonText(reason) }),
+    help: t(`downloads.pauseHelp.${reason}`),
+    fix: {
+      disk_space: { href: "/settings", label: t("downloads.pauseAction.disk_space") },
+      mega_quota: null,
+      mega_unavailable: { href: "/mega", label: t("downloads.pauseAction.mega_unavailable") },
+      mega_signed_out: { href: "/mega", label: t("downloads.pauseAction.mega_signed_out") },
+    }[reason],
+  });
 }
 
 /** Running, Idle, Unavailable, or Paused with its reason in words. */
